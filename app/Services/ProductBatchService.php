@@ -45,9 +45,21 @@ class ProductBatchService
      * Batch options for several products at once, keyed by product id and
      * merged across every source.
      *
+     * $route is what the batches are wanted for — 'sample' or
+     * 'dispatch_order'. Add Incoming Material records which routes a batch
+     * may go out by, and a batch the desk did not tick for this one is left
+     * out of the list. A source whose book has no such notion says yes to
+     * every route, so passing a route never hides its batches.
+     *
+     * Filtering here rather than inside each source keeps the gate in one
+     * place: a new source gets it for free, and the same batch list can be
+     * asked for by two screens with two different answers.
+     *
+     * @param  array       $productIds
+     * @param  string|null $route null offers everything, whatever it is marked for
      * @return array [productId => [option, ...]]
      */
-    public function optionsFor(array $productIds)
+    public function optionsFor(array $productIds, $route = null)
     {
         $productIds = array_values(array_unique(array_filter($productIds)));
         $out        = [];
@@ -55,6 +67,10 @@ class ProductBatchService
         foreach ($this->sources() as $source) {
             foreach ($source->batchesFor($productIds) as $productId => $batches) {
                 foreach ($batches as $batch) {
+                    if ($route !== null && !$batch->allows($route)) {
+                        continue;
+                    }
+
                     $out[$productId][] = $batch->toOption();
                 }
             }
@@ -64,9 +80,9 @@ class ProductBatchService
     }
 
     /** Options for one product. */
-    public function optionsForProduct($productId)
+    public function optionsForProduct($productId, $route = null)
     {
-        $all = $this->optionsFor([$productId]);
+        $all = $this->optionsFor([$productId], $route);
 
         return isset($all[$productId]) ? $all[$productId] : [];
     }

@@ -32,6 +32,7 @@ class ProductStockService
     const SOURCE_PRODUCTION        = 'production';
     const SOURCE_ADJUSTMENT        = 'adjustment';
     const SOURCE_SAMPLE_DISPATCH   = 'sample_dispatch';
+    const SOURCE_DISPATCH_ORDER    = 'dispatch_order';
     const SOURCE_OPENING           = 'opening_balance';
 
     /** Screen / action each source stands for, used in the auto remark. */
@@ -42,6 +43,7 @@ class ProductStockService
             self::SOURCE_PRODUCTION        => 'Production',
             self::SOURCE_ADJUSTMENT        => 'Stock Adjustment',
             self::SOURCE_SAMPLE_DISPATCH   => 'Sample Dispatch',
+            self::SOURCE_DISPATCH_ORDER    => 'PO Dispatch Planning',
             self::SOURCE_OPENING           => 'Opening Balance',
         ];
     }

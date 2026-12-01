@@ -349,10 +349,17 @@ class SampleDispatchBatchTest extends TestCase
         $held->used_in_sample = 0;
         $held->save();
 
-        $refs = collect(app(ProductBatchService::class)->optionsForProduct($product->id))->pluck('ref');
+        $refs = collect(app(ProductBatchService::class)->optionsForProduct($product->id, 'sample'))->pluck('ref');
 
         $this->assertTrue($refs->contains('inventory:' . $offered->id));
         $this->assertFalse($refs->contains('inventory:' . $held->id));
+
+        // The same batch is still offered to a screen that asks for the other
+        // route, so one tick never hides it everywhere.
+        $orders = collect(app(ProductBatchService::class)->optionsForProduct($product->id, 'dispatch_order'))->pluck('ref');
+
+        $this->assertTrue($orders->contains('inventory:' . $held->id),
+            'held back from sampling only — dispatch orders still see it');
     }
 
     /**

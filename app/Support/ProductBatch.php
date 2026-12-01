@@ -74,6 +74,27 @@ class ProductBatch
     }
 
     /**
+     * Puts qty back into this batch — the exact opposite of consume().
+     *
+     * A qty blocked for a document that is then undone has to land back in
+     * the batch it was blocked from, not merely in the product's total, or
+     * the batch would quietly lose stock every time something is cancelled.
+     *
+     * It goes back through the source's own consume(), negated, so a source
+     * needs nothing new to support being undone.
+     */
+    public function release($qty)
+    {
+        $qty = round((float) $qty, 3);
+
+        if ($qty <= 0) {
+            return;
+        }
+
+        $this->consume(-$qty);
+    }
+
+    /**
      * How a batch reads in a dropdown: "85 Kg (1001)".
      *
      * The qty leads because that is what the desk is choosing on — whether

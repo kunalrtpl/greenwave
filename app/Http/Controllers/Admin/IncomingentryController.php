@@ -169,6 +169,24 @@ class IncomingentryController extends Controller
             if(!empty($data['status'])){
                 $querys = $querys->where('product_inventories.status','like','%'.$data['status'].'%');
             }
+            if(!empty($data['batch_no'])){
+                $querys = $querys->where('product_inventories.supplier_batch_no','like','%'.$data['batch_no'].'%');
+            }
+            // Which list a batch is on. Useful the other way round too: the
+            // quickest way to find why a batch is missing from a dropdown is
+            // to list the ones held back from it.
+            if(!empty($data['allowed_for'])){
+                $map = array(
+                    'sample'      => array('used_in_sample', 1),
+                    'no_sample'   => array('used_in_sample', 0),
+                    'dispatch'    => array('used_in_dispatch_order', 1),
+                    'no_dispatch' => array('used_in_dispatch_order', 0),
+                );
+
+                if(isset($map[$data['allowed_for']])){
+                    $querys = $querys->where('product_inventories.'.$map[$data['allowed_for']][0], $map[$data['allowed_for']][1]);
+                }
+            }
             $iDisplayLength = intval($_REQUEST['length']);
             $iDisplayStart = intval($_REQUEST['start']);
             $iDisplayLength = $iDisplayLength < 0 ? $iTotalRecords : $iDisplayLength; 
@@ -184,22 +202,57 @@ class IncomingentryController extends Controller
             $end = $end > $iTotalRecords ? $iTotalRecords : $end;
             $i=$iDisplayStart;
             $querys=json_decode( json_encode($querys), true);
-            foreach($querys as $ospProduct){ 
+            foreach($querys as $ospProduct){
                 $deletBtn = '';
                 if($ospProduct['status'] == "Incoming Material"){
                     $deletBtn = '<br><a title="Delete" class="btn btn-sm red margin-top-10" href="'.url('/admin/delete-osp-entry/'.$ospProduct['id']).'"> <i class="fa fa-times"></i>
                         </a>';
                 }
-                $actionValues ="";
                 $num = ++$i;
-                $records["data"][] = array(  
-                    date('d F Y',strtotime($ospProduct['created_at'])),     
-                    $ospProduct['product_name'],      
-                    $ospProduct['stock'],
-                    $ospProduct['supplier_batch_no'],
-                    $ospProduct['remarks'],
-                    $ospProduct['addedby']['name'],
-                    $actionValues
+
+                $received = (float) $ospProduct['stock'];
+                $left     = (float) $ospProduct['remaining_stock'];
+                $pct      = $received > 0 ? max(0, min(100, round(($left / $received) * 100))) : 0;
+
+                $qtyCell = '<div class="rf-qty'.($left <= 0 ? ' spent' : '').'">'.ProductInventory::qty($left).' <span class="rf-unit">Kg</span></div>'
+                    . '<div class="rf-bar"><i style="width:'.$pct.'%"></i></div>'
+                    . '<div class="rf-sub">of '.ProductInventory::qty($received).' Kg received</div>';
+
+                /*
+                 | Allowed For, changeable from the list.
+                 |
+                 | Each pill posts to /admin/inventory/batch-usage and flips
+                 | one flag. Deliberately not behind a confirmation: the flag
+                 | only decides whether the batch is offered on a dropdown
+                 | from now on, and anything already dispatched out of it
+                 | keeps resolving either way.
+                 */
+                $pill = function ($field, $label, $on) use ($ospProduct) {
+                    return '<a href="javascript:;" class="rf-pill'.($on ? ' on' : '').'"'
+                        . ' data-id="'.$ospProduct['id'].'"'
+                        . ' data-field="'.$field.'"'
+                        . ' data-next="'.($on ? 0 : 1).'"'
+                        . ' title="'.($on ? 'Click to hold this batch back' : 'Click to allow this batch').'">'
+                        . '<i class="fa '.($on ? 'fa-check' : 'fa-ban').'"></i> '.$label.'</a>';
+                };
+
+                $allowedCell = '<div class="rf-pills">'
+                    . $pill('used_in_sample', 'Sample', !empty($ospProduct['used_in_sample']))
+                    . $pill('used_in_dispatch_order', 'Dispatch Order', !empty($ospProduct['used_in_dispatch_order']))
+                    . '</div>';
+
+                $records["data"][] = array(
+                    '<div class="rf-date">'.date('d M Y',strtotime($ospProduct['created_at'])).'</div>'
+                        . '<div class="rf-sub">'.date('h:i A',strtotime($ospProduct['created_at'])).'</div>',
+                    '<div class="rf-name">'.e($ospProduct['product_name']).'</div>'
+                        . '<div class="rf-sub">'.e($ospProduct['product_code']).'</div>',
+                    $qtyCell,
+                    '<span class="rf-batch">'.e($ospProduct['supplier_batch_no']).'</span>',
+                    $allowedCell,
+                    trim((string) $ospProduct['remarks']) !== ''
+                        ? '<div class="rf-remark">'.e($ospProduct['remarks']).'</div>'
+                        : '<span class="rf-sub">&mdash;</span>',
+                    '<div class="rf-sub strong">'.e(isset($ospProduct['addedby']['name']) ? $ospProduct['addedby']['name'] : 'System').'</div>'
                 );
             }
             $records["draw"] = $sEcho;
@@ -207,8 +260,109 @@ class IncomingentryController extends Controller
             $records["recordsFiltered"] = $iTotalRecords;
             return response()->json($records);
         }
+        /*
+         | The screen itself is a plain paginated Laravel table now, not a
+         | DataTable: its filters are free to sit in a proper bar above the
+         | list instead of being squeezed into a row of the thead, which is
+         | the only place the DataTable plugin can bind them from.
+         |
+         | The $Request->ajax() branch above is left exactly as it was. It no
+         | longer feeds this screen, but it is the shape every other entry
+         | list in this controller still uses and is the thing to copy from
+         | if one of them is converted next.
+         */
+        $data = array(
+            'name'        => $Request->input('name'),
+            'batch_no'    => $Request->input('batch_no'),
+            'allowed_for' => $Request->input('allowed_for'),
+        );
+
+        $batches = ProductInventory::with('addedby')
+            ->join('products', 'products.id', '=', 'product_inventories.product_id')
+            ->select('product_inventories.*', 'products.product_name', 'products.product_code')
+            ->where('product_inventories.type', ProductInventory::TYPE_RFD);
+
+        if (Auth::user()->type == "employee") {
+            $batches = $batches->where('product_inventories.added_by', Auth::user()->id);
+        }
+
+        if (!empty($data['name'])) {
+            $batches = $batches->where(function ($query) use ($data) {
+                $query->where('products.product_name', 'like', '%' . $data['name'] . '%')
+                      ->orWhere('products.product_code', 'like', '%' . $data['name'] . '%');
+            });
+        }
+
+        if (!empty($data['batch_no'])) {
+            $batches = $batches->where('product_inventories.supplier_batch_no', 'like', '%' . $data['batch_no'] . '%');
+        }
+
+        // Which list a batch is on. Useful the other way round too: the
+        // quickest way to find why a batch is missing from a dropdown is to
+        // list the ones held back from it.
+        $usage = array(
+            'sample'      => array('used_in_sample', 1),
+            'no_sample'   => array('used_in_sample', 0),
+            'dispatch'    => array('used_in_dispatch_order', 1),
+            'no_dispatch' => array('used_in_dispatch_order', 0),
+        );
+
+        if (!empty($data['allowed_for']) && isset($usage[$data['allowed_for']])) {
+            $batches = $batches->where(
+                'product_inventories.' . $usage[$data['allowed_for']][0],
+                $usage[$data['allowed_for']][1]
+            );
+        }
+
+        $batches = $batches->orderBy('product_inventories.id', 'DESC')->paginate(25);
+
         $title = "Ready for Dispatch Material Entries";
-        return View::make('admin.entries.rfdm')->with(compact('title'));
+
+        return View::make('admin.entries.rfdm')->with(compact('title', 'batches', 'data'));
+    }
+
+    /**
+     * Flip one "Allowed For" flag on an RFD batch, from the entry list.
+     *
+     * Only the two usage flags can be set, and only on RFD rows, so this
+     * cannot be used to edit anything else about a batch.
+     *
+     * Turning a flag off hides the batch from that screen's dropdown from now
+     * on. It never breaks what has already gone out: a reference to it still
+     * resolves, because ProductBatchSource::find() and lock() do not filter.
+     */
+    public function updateBatchUsage(Request $request){
+        $field = $request->input('field');
+
+        if(!in_array($field, array('used_in_sample', 'used_in_dispatch_order'), true)){
+            return response()->json(['status'=>false,'message'=>'That is not a flag this screen can change.'],422);
+        }
+
+        $batch = ProductInventory::where('id',$request->input('id'))
+            ->where('type', ProductInventory::TYPE_RFD)
+            ->first();
+
+        if(!$batch){
+            return response()->json(['status'=>false,'message'=>'That batch no longer exists.'],404);
+        }
+
+        $value = $request->input('value') ? 1 : 0;
+
+        $batch->{$field} = $value;
+        $batch->save();
+
+        \Log::info('[batch-usage] '.$field.' set to '.$value.' on batch '.$batch->supplier_batch_no, [
+            'product_inventory_id' => $batch->id,
+            'product_id'           => $batch->product_id,
+            'by'                   => Auth::check() ? Auth::user()->id : null,
+        ]);
+
+        return response()->json([
+            'status'  => true,
+            'value'   => $value,
+            'message' => 'Batch '.$batch->supplier_batch_no.' is '.($value ? 'now offered for' : 'held back from')
+                         .' '.($field === 'used_in_sample' ? 'samples' : 'dispatch orders').'.',
+        ]);
     }
 
     public function deleteOspEntry($id){

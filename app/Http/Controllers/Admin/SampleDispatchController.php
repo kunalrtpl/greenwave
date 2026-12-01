@@ -266,10 +266,11 @@ class SampleDispatchController extends Controller
      *
      * Asked of App\Services\ProductBatchService rather than of a table, so
      * batches coming from another book later show up here by themselves.
+     * Only batches the entry desk ticked "Used in Sample" are offered.
      */
     private function batchesFor(array $productIds)
     {
-        return app(ProductBatchService::class)->optionsFor($productIds);
+        return app(ProductBatchService::class)->optionsFor($productIds, 'sample');
     }
 
     /** The preselected select2 option for a request's "dispatch to" party. */

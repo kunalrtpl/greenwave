@@ -119,7 +119,8 @@ class ProductStockLedgerTest extends TestCase
         $this->submit(['supplier_batch_no' => $allowed, 'used_in_sample' => 1, 'used_in_dispatch_order' => 1]);
         $this->submit(['supplier_batch_no' => $held, 'used_in_sample' => 0, 'used_in_dispatch_order' => 1]);
 
-        $offered = collect(app(ProductBatchService::class)->optionsForProduct($this->product->id))
+        // 'sample' is the route Sample Dispatch Entry asks for.
+        $offered = collect(app(ProductBatchService::class)->optionsForProduct($this->product->id, 'sample'))
             ->pluck('batch_no')
             ->all();
 

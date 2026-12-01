@@ -1,121 +1,170 @@
 @extends('layouts.adminLayout.backendLayout')
 @section('content')
+@include('admin.sampling.partials.styles')
 <style>
-.table-scrollable table tbody tr td{
-    vertical-align: middle;
-}
-.order-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 600;
-    border: 1px solid transparent;
-}
+/* ══════════════ Dealer Orders ══════════════
+   The register every dispatch starts from. It keeps its Metronic DataTable —
+   server-side paging, and the filter row has to stay inside the <table>
+   because that is where the plugin binds it from. Everything below is a
+   bridge from the markup the plugin generates onto the sampling design
+   system, so this screen reads like the flow it feeds. */
 
-.order-pill .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-}
+#doPage{padding:22px 24px 30px}
+.page-content-wrapper .page-content{padding-left:0;padding-right:0}
 
-.order-pill.mini {
-    background: #fff7e6;
-    color: #8a5b00;
-    border-color: #ffd591;
-}
-.order-pill.mini .dot {
-    background: #fa8c16;
-}
+#doPage .sdx-note.bad{background:#fdeceb;border-color:#f3c9c6;color:#d14343}
+#doPage .sdx-chip.violet{background:var(--violetS);color:var(--violet)}
 
-.order-pill.standard {
-    background: #f0f5ff;
-    color: #1d39c4;
-    border-color: #adc6ff;
-}
-.order-pill.standard .dot {
-    background: #2f54eb;
-}
+/* ── The table ── */
+#doPage .table-container{margin:0}
+#doPage .table-scrollable{border:1px solid var(--line);border-radius:var(--rs);overflow:auto;margin:0}
+#doPage table#datatable_ajax{width:100%;margin:0;border:none;border-collapse:separate;border-spacing:0;background:#fff}
+#doPage table#datatable_ajax>thead>tr.heading>th{
+   background:#f4f6f5;font-size:11px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;
+   color:var(--muted);padding:11px 14px;border:none;border-bottom:1px solid var(--line);
+   border-right:1px solid var(--line);white-space:nowrap;vertical-align:middle}
+#doPage table#datatable_ajax>thead>tr.heading>th:last-child{border-right:none}
+#doPage table#datatable_ajax>thead>tr.filter>td{
+   background:#fbfcfb;padding:9px 10px;border:none;border-bottom:1px solid var(--line);
+   border-right:1px solid var(--line2);vertical-align:top}
+#doPage table#datatable_ajax>thead>tr.filter>td:last-child{border-right:none}
+#doPage table#datatable_ajax>tbody>tr>td{
+   padding:12px 14px;border:none;border-bottom:1px solid var(--line2);
+   border-right:1px solid var(--line2);font-size:13px;vertical-align:middle;background:#fff}
+#doPage table#datatable_ajax>tbody>tr>td:last-child{border-right:none}
+#doPage table#datatable_ajax>tbody>tr:hover>td{background:var(--gsoft2)}
+#doPage table#datatable_ajax>tbody>tr:last-child>td{border-bottom:none}
 
+/* Filter inputs, as the design system draws them. */
+#doPage .form-filter{height:32px;border:1.4px solid var(--line);border-radius:7px;padding:0 9px;
+   font-size:12.5px;background:#fff;color:var(--ink);width:100%;box-shadow:none;transition:border-color .15s}
+#doPage .form-filter:focus{outline:none;border-color:var(--g);box-shadow:0 0 0 3px var(--gsoft)}
+#doPage .form-filter+.form-filter{margin-top:6px}
+#doPage .filter .form-group{margin:0}
+#doPage .do-filter-btns{display:flex;gap:6px;flex-wrap:nowrap}
+#doPage .do-filter-btns .sdx-btn{height:32px;padding:0 10px;gap:6px;align-items:center;white-space:nowrap}
+
+/* ── What a row says ── */
+#doPage .do-date{font-weight:600;color:var(--ink);line-height:1.3;white-space:nowrap}
+#doPage .do-nm{font-weight:600;color:var(--ink);line-height:1.35}
+#doPage .do-no{font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--ink)}
+#doPage .do-sub{font-size:11px;color:var(--muted);margin-top:2px}
+#doPage .do-remark{font-size:12px;color:var(--ink2);line-height:1.4;max-width:200px}
+#doPage .do-qty{font-family:var(--mono);font-size:13.5px;font-weight:700;color:var(--ink);white-space:nowrap}
+#doPage .do-qty.muted{font-weight:600;color:var(--ink2)}
+/* What is still owed, in the same amber as the Sales Pending chip. */
+#doPage .do-qty.pending{color:var(--amber)}
+#doPage .do-unit{font-size:10px;font-weight:600;color:var(--muted)}
+#doPage .do-name{font-weight:600;color:var(--ink);line-height:1.35}
+#doPage .num{text-align:right}
+#doPage th.num{text-align:right}
+
+/* ── The products table inside a row ── */
+#doPage table.do-lines{width:100%;border-collapse:separate;border-spacing:0;margin:0;
+   border:1px solid var(--line);border-radius:var(--rs);overflow:hidden;background:#fff}
+#doPage table.do-lines th{
+   background:#fbfcfb;font-size:10px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;
+   color:var(--muted);padding:7px 11px;border-bottom:1px solid var(--line);
+   border-right:1px solid var(--line);text-align:left;white-space:nowrap}
+#doPage table.do-lines th:last-child{border-right:none}
+#doPage table.do-lines td{padding:9px 11px;border-bottom:1px solid var(--line2);
+   border-right:1px solid var(--line);font-size:12.5px;vertical-align:middle}
+#doPage table.do-lines td:last-child{border-right:none}
+#doPage table.do-lines tr:last-child td{border-bottom:none}
+#doPage table.do-lines tr.body-row:hover td{background:var(--gsoft2)}
+#doPage table.do-lines tr.total td{background:#f7faf8;font-weight:700}
+
+/* ── DataTable's own furniture ── */
+#doPage .dataTables_wrapper{padding:0}
+#doPage .dataTables_wrapper .row{margin:0}
+#doPage .dataTables_wrapper .row:first-child{margin-bottom:12px}
+#doPage .dataTables_wrapper .row:last-child{margin-top:12px}
+#doPage .dataTables_info,#doPage .dataTables_length,#doPage .dataTables_paginate{font-size:12.5px;color:var(--muted)}
+#doPage .dataTables_length select{height:30px;border:1.4px solid var(--line);border-radius:7px;font-size:12.5px;padding:0 6px;background:#fff}
+#doPage .pagination{margin:0}
+#doPage .pagination>li>a,#doPage .pagination>li>span{border:1px solid var(--line);color:var(--ink2);font-size:12.5px;padding:5px 11px;margin-left:4px;border-radius:7px!important}
+#doPage .pagination>li>a:hover{background:var(--gsoft);border-color:#cfe6d8;color:var(--gd)}
+#doPage .pagination>.active>a,#doPage .pagination>.active>span,
+#doPage .pagination>.active>a:hover,#doPage .pagination>.active>span:hover{background:var(--g);border-color:var(--g);color:#fff}
+#doPage .dataTables_wrapper .table-group-actions{display:none}
+
+@media(max-width:900px){
+   #doPage{padding:16px}
+   #doPage .sdx-head{flex-direction:column}
+}
 </style>
 <div class="page-content-wrapper">
     <div class="page-content">
-        <div class="page-head">
-            <div class="page-title">
-                <h1>Dealers Management</h1>
-            </div>
-        </div>
-        <ul class="page-breadcrumb breadcrumb">
-            <li>
-                <a href="{{url('admin/dashboard')}}">Dashboard</a>
-            </li>
-        </ul>
-         @if(Session::has('flash_message_error'))
-            <div role="alert" class="alert alert-danger alert-dismissible fade in"> <button aria-label="Close" data-dismiss="alert" style="text-indent: 0;" class="close" type="button"><span aria-hidden="true"></span></button> <strong>Error!</strong> {!! session('flash_message_error') !!} </div>
-        @endif
-        @if(isset($_GET['s']))
-            <div role="alert" class="alert alert-success alert-dismissible fade in"> <button aria-label="Close" data-dismiss="alert" style="text-indent: 0;" class="close" type="button"><span aria-hidden="true"></span></button> <strong>Success!</strong> Record has been updated Sucessfully. </div>
-        @endif
-        <div class="row">
-            <div class="col-md-12">
-                <div class="portlet light">
-                    <div class="portlet-title">
-                        <div class="caption">
-                            <span class="caption-subject font-green-sharp bold uppercase">Dealer Orders</span>
-                            <span class="caption-helper">manage records...</span>
-                        </div>
+        <div class="sdx" id="doPage">
+
+            <div class="sdx-head">
+                <div>
+                    <h1>Dealer Orders</h1>
+                    <div class="sdx-meta">
+                        Every purchase order a dealer has placed. <strong>Pending</strong> is what each
+                        line still owes — that is the qty PO Dispatch Planning works through.
                     </div>
-                    <div class="portlet-body">
-                        <div class="table-container">
-                            <table class="table table-striped table-bordered table-hover" id="datatable_ajax">
-                                <thead>
-                                    <tr role="row" class="heading">
-                                        <th>
-                                            Date
-                                        </th>
-                                        <th>
-                                            Dealer
-                                        </th>
-                                        <th width="15%">
-                                            Order Type
-                                        </th>
-                                        <th>
-                                           PO No.
-                                        </th>
-                                        <th width="25%">
-                                            Products
-                                        </th>
-                                        <th>
-                                            Remarks
-                                        </th>
-                                        <th>
-                                            Status
-                                        </th>
-                                        
-                                        <th>
-                                            Actions
-                                        </th>
-                                    </tr>
-                                    <tr role="row" class="filter">
-                                        <td></td>
-                                        <td>
-                                            <input type="text" class="form-control form-filter input-sm" name="dealer_info" placeholder="Search By Name">
-                                        </td>
-                                        <td>
-                                            <div class="form-group">
-                                                <select class="form-control form-filter input-sm" name="order_type">
-                                                    <option value="">All</option>
-                                                    <option value="minipack">Mini Pack Order</option>
-                                                    <option value="standard">Standard Order</option>
-                                                </select>
-                                            </div>
-                                        </td>
-                                        <td></td>
-                                        <td>
-                                        <select class="form-control form-filter input-sm select2" 
-                                                name="item_product_id" 
+                </div>
+                <div class="sdx-tools">
+                    <a class="sdx-btn ghost sm" href="{{url('admin/customer-orders')}}">Customer Orders</a>
+                    <a class="sdx-btn ghost sm" href="{{url('admin/po-dispatch-planning')}}">PO Dispatch Planning</a>
+                    <a class="sdx-btn ghost sm" href="{{url('admin/pending-orders-report')}}">Pending Orders Report</a>
+                </div>
+            </div>
+
+            @if(Session::has('flash_message_error'))
+                <div class="sdx-note bad">{!! session('flash_message_error') !!}</div>
+            @endif
+            @if(Session::has('flash_message_success'))
+                <div class="sdx-note ok">{!! session('flash_message_success') !!}</div>
+            @endif
+            @if(isset($_GET['s']))
+                <div class="sdx-note ok">Record has been updated successfully.</div>
+            @endif
+
+            <div class="sdx-card">
+                <div class="sdx-ch">
+                    <div class="t"><span class="ix"><i class="fa fa-shopping-cart"></i></span>
+                        Purchase Orders
+                        <small>newest first · the list opens on orders waiting for approval</small>
+                    </div>
+                </div>
+                <div class="sdx-cb">
+                    {{--
+                       The table keeps its DataTable markup exactly as it was:
+                       Metronic binds the filter inputs and the search / reset
+                       buttons from inside the <table> itself, so the filter
+                       row has to stay in the thead.
+                    --}}
+                    <div class="table-container">
+                        <table class="table table-striped table-bordered table-hover" id="datatable_ajax">
+                            <thead>
+                                <tr role="row" class="heading">
+                                    <th width="9%">Date</th>
+                                    <th width="13%">Dealer</th>
+                                    <th width="10%">Order Type</th>
+                                    <th width="12%">PO No.</th>
+                                    <th width="26%">Products</th>
+                                    <th width="12%">Remarks</th>
+                                    <th width="11%">Status</th>
+                                    <th width="7%">Action</th>
+                                </tr>
+                                <tr role="row" class="filter">
+                                    <td></td>
+                                    <td>
+                                        <input type="text" class="form-control form-filter input-sm" name="dealer_info" placeholder="Dealer name">
+                                    </td>
+                                    <td>
+                                        <select class="form-control form-filter input-sm" name="order_type">
+                                            <option value="">All types</option>
+                                            <option value="minipack">Mini Pack Order</option>
+                                            <option value="standard">Standard Order</option>
+                                        </select>
+                                    </td>
+                                    <td></td>
+                                    <td>
+                                        <select class="form-control form-filter input-sm select2"
+                                                name="item_product_id"
                                                 style="width:100%">
                                             <option value="">All Products</option>
                                             @foreach(products() as $product)
@@ -125,35 +174,32 @@
                                             @endforeach
                                         </select>
                                     </td>
-                                        
-                                        <td></td>
-                                        <td>
-                                            <div class="form-group">
-                                                <select class="form-control form-filter input-sm" name="status">
-                                                    <option value="">All</option>
-                                                    <option value="pending" selected>Pending Approval</option>
-                                                    <option value="approved">Sales Pending</option>
-                                                    <option value="completed">Completed/ Adjusted/ Cancelled</option>
-                                                    <option value="rejected">Rejected</option>
-                                                    <option value="On Hold">On Hold</option>
-                                                </select>
-                                            </div>
-                                        </td>
-                                        <td>
-                                            <div class="margin-bottom-5">
-                                                <button class="btn btn-sm yellow filter-submit margin-bottom"><i title="Search" class="fa fa-search"></i></button>
-                                                <button class="btn btn-sm red filter-cancel"><i title="Reset" class="fa fa-refresh"></i></button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                </tbody>
-                            </table>
-                        </div>
+                                    <td></td>
+                                    <td>
+                                        <select class="form-control form-filter input-sm" name="status">
+                                            <option value="">All statuses</option>
+                                            <option value="pending" selected>Pending Approval</option>
+                                            <option value="approved">Sales Pending</option>
+                                            <option value="completed">Completed / Adjusted / Cancelled</option>
+                                            <option value="rejected">Rejected</option>
+                                            <option value="On Hold">On Hold</option>
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <div class="do-filter-btns">
+                                            <button class="sdx-btn g sm filter-submit"><i class="fa fa-search"></i></button>
+                                            <button class="sdx-btn ghost sm filter-cancel"><i class="fa fa-refresh"></i></button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </thead>
+                            <tbody>
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             </div>
+
         </div>
     </div>
 </div>
@@ -161,5 +207,3 @@
     window.history.pushState("", "", "/admin/dealer-orders");
 </script>
 @stop
-
-

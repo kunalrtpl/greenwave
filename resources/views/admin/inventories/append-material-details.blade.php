@@ -33,7 +33,7 @@
         </div>
     </div> -->
     <div class="form-group">
-        <label class="col-md-3 control-label">Batch No. </label>
+        <label class="col-md-3 control-label">Batch No. <span class="asteric">*</span></label>
         <div class="col-md-4">
             <input  type="text" placeholder="Batch No." name="supplier_batch_no" style="color:gray" class="form-control" required />
             <h4 class="text-center text-danger pt-3" style="display: none;" id="Inventory-supplier_batch_no"></h4>
@@ -128,7 +128,7 @@
         </div>
     </div> -->
     <div class="form-group">
-        <label class="col-md-3 control-label">Batch No. </label>
+        <label class="col-md-3 control-label">Batch No. <span class="asteric">*</span></label>
         <div class="col-md-4">
             <input  type="text" placeholder="Batch No." name="supplier_batch_no" style="color:gray" class="form-control" autocomplete="off" required/>
             {{-- Filled by the live duplicate check. A warning only: the entry

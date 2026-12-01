@@ -321,18 +321,31 @@
                                                         </thead>
                                                         <tbody>
                                                             @foreach($saleInvoice['invoice_items'] as $key => $saleInvoiceInfo)
+                                                            <?php
+                                                                /*
+                                                                 | Same guard as the dealer detail page: an invoice
+                                                                 | line outlives both the PO line and the product it
+                                                                 | was raised against, and reaching straight through
+                                                                 | either relation killed the page with a fatal when
+                                                                 | one was missing. The rate falls back to the line's
+                                                                 | own price, which is always present.
+                                                                 */
+                                                                $siProduct = array_get($saleInvoiceInfo, 'productinfo') ?: [];
+                                                                $siPoItem  = array_get($saleInvoiceInfo, 'purchase_order_item') ?: [];
+                                                                $siRate    = array_get($siPoItem, 'market_price', array_get($saleInvoiceInfo, 'price', 0));
+                                                            ?>
                                                             <tr>
                                                                 <td>
-                                                                    {{$saleInvoiceInfo['productinfo']['product_name']}}
+                                                                    {{ array_get($siProduct, 'product_name', '—') }}
                                                                 </td>
                                                                 <td>
-                                                                    {{$saleInvoiceInfo['productinfo']['product_code']}}
+                                                                    {{ array_get($siProduct, 'product_code', '—') }}
                                                                 </td>
                                                                 <td>
-                                                                    {{$saleInvoiceInfo['productinfo']['hsn_code']}}
+                                                                    {{ array_get($siProduct, 'hsn_code', '—') }}
                                                                 </td>
                                                                 <td>
-                                                                    Rs. {{$saleInvoiceInfo['purchase_order_item']['market_price']}}
+                                                                    Rs. {{ $siRate }}
                                                                 </td>
                                                                 <td>
                                                                     {{$saleInvoiceInfo['qty']}}

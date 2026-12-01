@@ -155,6 +155,14 @@ class DirectCustomerController extends Controller
         $title = "Direct Customer Purchase Order Detail";
         $poDetail = PurchaseOrder::with(['orderitems','sale_invoices','adjust_cancel_items','saleinvoices','adjust_items','cancel_items'])->leftjoin('customers','customers.id','=','purchase_orders.customer_id')->where('purchase_orders.id',$id)->select('purchase_orders.*','customers.name','customers.mobile','customers.email')->first();
         $poDetail = json_decode(json_encode($poDetail),true);
+
+        // An id that is not a PO — a stale link, a bookmark from before the
+        // order was removed — used to carry on and die on the first array
+        // access with a fatal. Say so and go back to the list instead.
+        if(empty($poDetail)){
+            return Redirect::to('/admin/direct-customer-orders')->with('flash_message_error','That purchase order no longer exists.');
+        }
+
         return view('admin.orders.direct-customer-purchase-order-detail')->with(compact('title','poDetail'));
     }
 

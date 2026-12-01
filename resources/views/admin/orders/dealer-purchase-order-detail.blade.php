@@ -1048,11 +1048,26 @@
                                     </thead>
                                     <tbody>
                                         @foreach($saleInvoice['invoice_items'] as $key => $saleInvoiceInfo)
+                                        <?php
+                                            /*
+                                             | An invoice line outlives both the PO line and the product
+                                             | it was raised against — nothing deletes a line when either
+                                             | of those goes. Reaching straight through those relations
+                                             | killed the whole page with a fatal the moment one was
+                                             | missing, so each is read defensively here.
+                                             |
+                                             | The rate falls back to the line's own price, which is the
+                                             | rate it was actually charged at and is always present.
+                                             */
+                                            $siProduct = array_get($saleInvoiceInfo, 'productinfo') ?: [];
+                                            $siPoItem  = array_get($saleInvoiceInfo, 'purchase_order_item') ?: [];
+                                            $siRate    = array_get($siPoItem, 'product_price', array_get($saleInvoiceInfo, 'price', 0));
+                                        ?>
                                         <tr>
-                                            <td>{{$saleInvoiceInfo['productinfo']['product_name']}}</td>
-                                            <td>{{$saleInvoiceInfo['productinfo']['product_code']}}</td>
-                                            <td>{{$saleInvoiceInfo['productinfo']['hsn_code']}}</td>
-                                            <td>Rs. {{$saleInvoiceInfo['purchase_order_item']['product_price']}}</td>
+                                            <td>{{ array_get($siProduct, 'product_name', '—') }}</td>
+                                            <td>{{ array_get($siProduct, 'product_code', '—') }}</td>
+                                            <td>{{ array_get($siProduct, 'hsn_code', '—') }}</td>
+                                            <td>Rs. {{ $siRate }}</td>
                                             <td>{{$saleInvoiceInfo['qty']}}</td>
                                             <?php $siSubTotal = $saleInvoiceInfo['qty'] * $saleInvoiceInfo['price']; ?>
                                             <td>Rs. {{$siSubTotal}}</td>

@@ -10,11 +10,15 @@ use App\Support\ProductBatch;
  * RFD batches received through Add Incoming Material — product_inventories
  * rows of type RFDM that still have remaining_stock.
  *
- * Add Incoming Material records what each batch may be used for. batchesFor()
- * offers only the ones marked for sampling, so an unticked batch never reaches
- * the Sample Dispatch dropdown. find() and lock() deliberately do NOT filter:
- * a batch already dispatched has to stay resolvable by its reference, or
- * unticking it would break the history and the stock that came out of it.
+ * Add Incoming Material records what each batch may be used for, and every
+ * row says so through ProductBatch::allows(). batchesFor() hands over
+ * everything with stock left and lets App\Services\ProductBatchService drop
+ * what the asking screen may not use, so the same batch can be offered on one
+ * screen and withheld on another without this class knowing either of them.
+ *
+ * find() and lock() never filter at all: a batch already dispatched has to
+ * stay resolvable by its reference, or unticking it would break the history
+ * and the stock that came out of it.
  */
 class ProductInventoryBatchSource implements ProductBatchSource
 {
@@ -36,8 +40,6 @@ class ProductInventoryBatchSource implements ProductBatchSource
 
         return ProductInventory::rfd()->withStock()
             ->whereIn('product_id', $productIds)
-            // Only what the entry desk marked as usable for sampling.
-            ->where('used_in_sample', 1)
             // Oldest first, so the oldest batch empties before a newer one opens.
             ->orderBy('incoming_date', 'ASC')
             ->orderBy('id', 'ASC')

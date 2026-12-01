@@ -354,11 +354,17 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		Route::match(['get', 'post'], '/get-product-batches', 'OrdersController@getProductBatches');
 		Route::match(['get', 'post'], '/update-product-dispatch-qty', 'OrdersController@UpdateProductDispatchQty');
 		Route::match(['get', 'post'], '/update-pro-dispatch-qty', 'OrdersController@UpdateProDispatchQty');
+		// Batches PO Dispatch Planning may block material from, for one order line.
+		Route::get('/po-dispatch-batches', 'OrdersController@poDispatchBatches');
 
 		Route::match(['get', 'post'], '/finalize-do', 'OrdersController@finalizeDo');
-		Route::match(['get', 'post'], '/undo-finalize-do/{saleinvoiceid}/{poitemid}', 'OrdersController@undoFinalizeDo');
+		// {itemid} names the exact D.O. line: one issue can draw on several
+		// batches, so an invoice may carry two lines of the same PO item.
+		Route::match(['get', 'post'], '/undo-finalize-do/{saleinvoiceid}/{poitemid}/{itemid?}', 'OrdersController@undoFinalizeDo');
 		Route::match(['get', 'post'], '/generate-do-numbers', 'OrdersController@generateDoNumbers');
 		Route::match(['get', 'post'], '/do-ready', 'OrdersController@DoReady');
+		// Put a D.O. line back on PO Dispatch Planning and return its stock.
+		Route::post('/undo-do-ready', 'OrdersController@undoDoReady');
 		Route::match(['get', 'post'], '/update-sale-invoice', 'OrdersController@updateSaleInvoice');
 		Route::match(['get', 'post'], '/update-bulk-sale-invoice', 'OrdersController@updateBulkSaleInvoice');
 		Route::match(['get', 'post'], '/bill-ready', 'OrdersController@BillReady');
@@ -403,6 +409,8 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		Route::match(['get', 'post'], 'delete-rm-entry/{id}', 'IncomingentryController@deleteRmEntry');
 		Route::match(['get', 'post'], '/entry/srm', 'IncomingentryController@srmProductsEntry');
 		Route::match(['get', 'post'], '/entry/rfdm', 'IncomingentryController@rfdmProductsEntry');
+		// Flip one Allowed For flag on an RFD batch, from the entry list.
+		Route::post('/inventory/batch-usage', 'IncomingentryController@updateBatchUsage');
 		Route::match(['get', 'post'], '/entry/ihp', 'IncomingentryController@ihpProductsEntry');
 		Route::match(['get', 'post'], 'delete-osp-entry/{id}', 'IncomingentryController@deleteOspEntry');
 		Route::match(['get', 'post'], 'entry/labels', 'IncomingentryController@labelsEntry');

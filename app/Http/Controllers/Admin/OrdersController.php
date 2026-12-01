@@ -26,6 +26,9 @@ use Carbon\Carbon;
 use App\Mail\DealerPOApprovedMail;
 use Illuminate\Support\Facades\Mail;
 use App\Services\EmailService;
+use App\ProductInventory;
+use App\Services\DispatchOrderService;
+use Illuminate\Validation\ValidationException;
 
 class OrdersController extends Controller
 {
@@ -128,7 +131,14 @@ class OrdersController extends Controller
         $title = "Customer Purchase Order Detail";
         $poDetail = PurchaseOrder::with(['orderitems','sale_invoices'])->leftjoin('dealers','dealers.id','=','purchase_orders.dealer_id')->leftjoin('customers','customers.id','=','purchase_orders.customer_id')->where('purchase_orders.id',$id)->select('purchase_orders.*','dealers.business_name','dealers.owner_mobile as dealer_mobile','dealers.email as dealer_email','customers.name as customer_name','customers.mobile as customer_mobile','customers.email as customer_email')->first();
         $poDetail = json_decode(json_encode($poDetail),true);
-        // /echo "<pre>"; print_r($poDetail); die;
+
+        // An id that is not a PO — a stale link, a bookmark from before the
+        // order was removed — used to carry on and die on the first array
+        // access with a fatal. Say so and go back to the list instead.
+        if(empty($poDetail)){
+            return Redirect::to('/admin/customer-orders')->with('flash_message_error','That purchase order no longer exists.');
+        }
+
         return view('admin.orders.customer-purchase-order-detail')->with(compact('title','poDetail'));
     }
 
@@ -347,72 +357,89 @@ class OrdersController extends Controller
             $i=$iDisplayStart;
             $querys=json_decode( json_encode($querys), true);
             foreach($querys as $dealerpo){ 
-                $actionValues='<a target="_blank" title="View Details" class="btn btn-sm green margin-top-10" href="'.url('admin/dealer-purchase-order-detail/'.$dealerpo['id']).'"> View
-                    </a>';
+                $actionValues='<a target="_blank" title="View Details" class="sdx-btn g sm" href="'.url('admin/dealer-purchase-order-detail/'.$dealerpo['id']).'">View</a>';
                 $dealerInfo = "";
                 if(!empty($dealerpo['business_name'])){
                     $dealerInfo = ucwords($dealerpo['business_name']).'<br>'.$dealerpo['dealer_email'].'<br>'.$dealerpo['dealer_mobile'];
                     $dealerInfo = ucwords($dealerpo['business_name']);
                 }
+                /*
+                 | The status, as one chip. The raw po_status is the headline
+                 | and whatever the PO was adjusted or cancelled into is a
+                 | note under it, which is what the old markup said in bold
+                 | tags — the wording is unchanged, only how it is drawn.
+                 */
+                $statusNote = '';
+                $statusTone = 'mute';
+                $statusText = ucwords($dealerpo['po_status']);
+
                 if($dealerpo['po_status'] =="pending"){
-                   $dealerpo['po_status'] = "<b style='color:red;'>Pending Approval</b>"; 
+                    $statusText = 'Pending Approval';
+                    $statusTone = 'bad';
                 }elseif($dealerpo['po_status'] =="approved"){
-                   $dealerpo['po_status'] = "<b>Sales Pending</b>"; 
+                    $statusText = 'Sales Pending';
+                    $statusTone = 'warn';
                 }elseif($dealerpo['po_status'] =="executed"){
-                    $dealerpo['po_status'] = "<b style='color:green;'>Completed</b>"; 
+                    $statusText = 'Completed';
+                    $statusTone = 'ok';
                 }elseif($dealerpo['po_status'] =="completed"){
-                    $dealerpo['po_status'] = "<b style='color:green;'>Completed</b>";
+                    $statusText = 'Completed';
+                    $statusTone = 'ok';
+
                     if(empty($dealerpo['saleinvoices'])){
                         if(!empty($dealerpo['adjust_items'])){
-                           $dealerpo['po_status'] = 'Adjusted'; 
+                            $statusText = 'Adjusted';
+                            $statusTone = 'req';
                         }else if(!empty($dealerpo['cancel_items'])){
-                           $dealerpo['po_status'] = 'Cancelled'; 
+                            $statusText = 'Cancelled';
+                            $statusTone = 'mute';
                         }
                     }else{
                         if(!empty($dealerpo['adjust_items'])){
-                           $dealerpo['po_status'] .= '<br><small> Partially Adjusted</small>'; 
+                            $statusNote = 'Partially Adjusted';
                         }else if(!empty($dealerpo['cancel_items'])){
-                           $dealerpo['po_status'] .= '<br><small>Partially Cancelled</small>'; 
+                            $statusNote = 'Partially Cancelled';
                         }
                     }
+                }elseif($dealerpo['po_status'] =="rejected"){
+                    $statusTone = 'bad';
                 }
+
+                $statusCell = '<span class="sdx-chip '.$statusTone.'">'.$statusText.'</span>'
+                    . ($statusNote ? '<div class="do-sub">'.$statusNote.'</div>' : '');
+
                 if($dealerpo['orderitems']){
-                    $products =  '<table class="table table-bordered">
+                    $products =  '<table class="do-lines">
                                     <tr>
                                         <th>Product</th>
-                                        <th>OQ</th>
-                                        <th>PQ</th>
+                                        <th class="num">Ordered</th>
+                                        <th class="num">Pending</th>
                                     </tr>';
+                    $totalOrdered = 0;
+                    $totalPending = 0;
+
                     foreach($dealerpo['orderitems'] as $orderitem){
-                        /*$item_action = "";
-                        if($orderitem['item_action']=="On Hold"){
-                            $item_action = '<span class="badge badge-warning">'.$orderitem['item_action'].'</span>';
-                        }else if($orderitem['item_action']=="Cancel"){
-                            $item_action = '<span class="badge badge-dark">'.$orderitem['item_action'].'</span>';
-                        }else if($orderitem['item_action']=="Urgent"){
-                            $item_action = '<span class="badge badge-danger">'.$orderitem['item_action'].'</span>';
-                        }*/
                         $item_action = "";
 
                         if (!empty($orderitem['item_action'])) {
                             if ($orderitem['item_action'] == "On Hold") {
                                 // If on_hold_until is null => always on hold
                                 if (empty($orderitem['on_hold_until'])) {
-                                    $item_action = '<span class="badge badge-warning">' . $orderitem['item_action'] . '</span>';
+                                    $item_action = '<span class="sdx-chip warn">' . $orderitem['item_action'] . '</span>';
                                 }
                                 // If future date => show with date
                                 elseif (Carbon::parse($orderitem['on_hold_until'])->isFuture()) {
-                                    $item_action = '<span class="badge badge-warning">' . $orderitem['item_action'] . '</span>';
-                                    $item_action .= ' (' . Carbon::parse($orderitem['on_hold_until'])->format('d M Y') . ')';
+                                    $item_action = '<span class="sdx-chip warn">' . $orderitem['item_action'] . '</span>'
+                                        . ' <span class="do-sub">till ' . Carbon::parse($orderitem['on_hold_until'])->format('d M Y') . '</span>';
                                 }
                                 // If past date => treat as no action
                                 else {
                                     $orderitem['item_action'] = ""; // Allow update buttons to show
                                 }
                             } else if ($orderitem['item_action'] == "Cancel") {
-                                $item_action = '<span class="badge badge-dark">' . $orderitem['item_action'] . '</span>';
+                                $item_action = '<span class="sdx-chip mute">' . $orderitem['item_action'] . '</span>';
                             } else if ($orderitem['item_action'] == "Urgent") {
-                                $item_action = '<span class="badge badge-danger">' . $orderitem['item_action'] . '</span>';
+                                $item_action = '<span class="sdx-chip bad">' . $orderitem['item_action'] . '</span>';
                             }
                         }
 
@@ -424,29 +451,53 @@ class OrdersController extends Controller
                         if($pending_qty ==0){
                             $item_action = "";
                         }
-                        $products .= '<tr>
-                                        <td>'.$orderitem['product']['product_name'].$item_action.'</td>
-                                        <td>'.$orderitem['actual_qty'].'</td>
-                                        <td>'.$pending_qty.'</td>
+
+                        $totalOrdered += (float) $orderitem['actual_qty'];
+                        $totalPending += (float) $pending_qty;
+
+                        // Nothing left to send reads as done rather than as a
+                        // zero the eye has to interpret. What is still owed is
+                        // amber, the same colour the Sales Pending chip uses,
+                        // so the two say the same thing at a glance.
+                        $pendingCell = $pending_qty <= 0
+                            ? '<span class="sdx-chip ok">Done</span>'
+                            : '<span class="do-qty pending">'.$pending_qty.' <span class="do-unit">Kg</span></span>';
+
+                        $products .= '<tr class="body-row">
+                                        <td><div class="do-name">'.e($orderitem['product']['product_name']).'</div>'
+                                            . ($item_action ? '<div style="margin-top:3px">'.$item_action.'</div>' : '') . '</td>
+                                        <td class="num"><span class="do-qty muted">'.$orderitem['actual_qty'].' <span class="do-unit">Kg</span></span></td>
+                                        <td class="num">'.$pendingCell.'</td>
                                     </tr>';
                     }
+
+                    if(count($dealerpo['orderitems']) > 1){
+                        $products .= '<tr class="total">
+                                        <td>Total</td>
+                                        <td class="num"><span class="do-qty">'.ProductInventory::qty($totalOrdered).' <span class="do-unit">Kg</span></span></td>
+                                        <td class="num"><span class="do-qty'.($totalPending > 0 ? ' pending' : '').'">'.ProductInventory::qty($totalPending).' <span class="do-unit">Kg</span></span></td>
+                                      </tr>';
+                    }
+
                     $products .='</table>';
                 }
                 $is_tradrer = '';
                 if($dealerpo['trader_po'] == 1){
-                    $is_tradrer = '<br><b>Trader</b>';
+                    $is_tradrer = '<div style="margin-top:4px"><span class="sdx-chip violet">Trader</span></div>';
                 }
-                $records["data"][] = array(      
-                    date('d M Y',strtotime($dealerpo['created_at'])),
-                    $dealerInfo,
+                $records["data"][] = array(
+                    '<div class="do-date">'.date('d M Y',strtotime($dealerpo['created_at'])).'</div>'
+                        . '<div class="do-sub">'.date('h:i A',strtotime($dealerpo['created_at'])).'</div>',
+                    '<div class="do-nm">'.e($dealerInfo).'</div>',
                     $dealerpo['is_mini_pack_order'] == 1
-                    ? '<span class="order-pill mini"><span class="dot"></span> Mini Pack Order</span>'
-                    : '<span class="order-pill standard"><span class="dot"></span> Standard Order</span>',
-
-                    $dealerpo['po_ref_no_string'].$is_tradrer,
+                        ? '<span class="sdx-chip warn">Mini Pack</span>'
+                        : '<span class="sdx-chip req">Standard</span>',
+                    '<div class="do-no">'.e($dealerpo['po_ref_no_string']).'</div>'.$is_tradrer,
                     $products,
-                    $dealerpo['remarks'],
-                    ucwords($dealerpo['po_status']),
+                    trim((string) $dealerpo['remarks']) !== ''
+                        ? '<div class="do-remark">'.e($dealerpo['remarks']).'</div>'
+                        : '<span class="do-sub">&mdash;</span>',
+                    $statusCell,
                     $actionValues
                 );
             }
@@ -463,7 +514,13 @@ class OrdersController extends Controller
         $title = "Dealer Purchase Order Detail";
         $poDetail = PurchaseOrder::with(['orderitems','sale_invoices','adjust_cancel_items','saleinvoices','adjust_items','cancel_items'])->leftjoin('dealers','dealers.id','=','purchase_orders.dealer_id')->leftjoin('customers','customers.id','=','purchase_orders.customer_id')->where('purchase_orders.id',$id)->select('purchase_orders.*','dealers.business_name','dealers.owner_mobile as dealer_mobile','dealers.email as dealer_email','customers.name as customer_name','customers.mobile as customer_mobile','customers.email as customer_email')->first();
         $poDetail = json_decode(json_encode($poDetail),true);
-        //echo "<pre>"; print_r($poDetail); die;
+
+        // An id that is not a PO — a stale link, a bookmark from before the
+        // order was removed — used to carry on and die on the first array
+        // access with a fatal. Say so and go back to the list instead.
+        if(empty($poDetail)){
+            return Redirect::to('/admin/dealer-orders')->with('flash_message_error','That purchase order no longer exists.');
+        }
         $linkedProducts = \App\DealerLinkedProduct::where('dealer_id',$poDetail['dealer_id'])->pluck('product_id')->toArray();
 
         // 1. Get product IDs from the current Purchase Order
@@ -839,6 +896,33 @@ class OrdersController extends Controller
             $end = $end > $iTotalRecords ? $iTotalRecords : $end;
             $i=$iDisplayStart;
             $querys=json_decode( json_encode($querys), true);
+
+            /*
+             | How much of each product is sitting in batches this screen is
+             | allowed to issue from, asked once for the whole page rather
+             | than per row. Without it the only way to find out a line
+             | cannot be issued is to open the dialog and read "No batch in
+             | stock", which is a wasted click on every such row.
+             */
+            $batchStock = array();
+
+            foreach(app(\App\Services\ProductBatchService::class)
+                        ->optionsFor(array_column($querys,'product_id'),'dispatch_order') as $productId => $batches){
+                $batchStock[$productId] = array(
+                    'qty'   => array_sum(array_column($batches,'remaining_qty')),
+                    'count' => count($batches),
+                    // Kept per batch as well, for the hover breakdown: the
+                    // total answers "can I fill this line", the list answers
+                    // "out of what" without opening the dialog.
+                    'list'  => array_map(function($batch){
+                        return array(
+                            'no'  => $batch['batch_no'],
+                            'qty' => \App\ProductInventory::qty($batch['remaining_qty']),
+                        );
+                    }, $batches),
+                );
+            }
+
             foreach($querys as $poInfo){ 
                 $userInfo = "";
                 if(!empty($poInfo['business_name'])){
@@ -853,43 +937,84 @@ class OrdersController extends Controller
                     if ($poInfo['item_action'] == "On Hold") {
                         // If on_hold_until is null => always on hold
                         if (empty($poInfo['on_hold_until'])) {
-                            $item_action = '<span class="badge badge-warning">' . $poInfo['item_action'] . '</span>';
+                            $item_action = '<span class="sdx-chip warn">' . $poInfo['item_action'] . '</span>';
                         }
                         // If future date => show with date
                         elseif (Carbon::parse($poInfo['on_hold_until'])->isFuture()) {
-                            $item_action = '<span class="badge badge-warning">' . $poInfo['item_action'] . '</span>';
-                            $item_action .= ' (' . Carbon::parse($poInfo['on_hold_until'])->format('d M Y') . ')';
+                            $item_action = '<span class="sdx-chip warn">' . $poInfo['item_action'] . '</span>';
+                            $item_action .= ' <span class="po-sub">till ' . Carbon::parse($poInfo['on_hold_until'])->format('d M Y') . '</span>';
                         }
                         // If past date => treat as no action
                         else {
                             $poInfo['item_action'] = ""; // Allow update buttons to show
                         }
                     } else if ($poInfo['item_action'] == "Cancel") {
-                        $item_action = '<span class="badge badge-dark">' . $poInfo['item_action'] . '</span>';
+                        $item_action = '<span class="sdx-chip mute">' . $poInfo['item_action'] . '</span>';
                     } else if ($poInfo['item_action'] == "Urgent") {
-                        $item_action = '<span class="badge badge-danger">' . $poInfo['item_action'] . '</span>';
+                        $item_action = '<span class="sdx-chip bad">' . $poInfo['item_action'] . '</span>';
                     }
                 }
+
+                $ordered   = (float) $poInfo['actual_qty'];
+                $done      = (float) $poInfo['dispatched_qty'];
+                $pending   = $ordered - $done;
+                $stock     = isset($batchStock[$poInfo['product_id']]) ? $batchStock[$poInfo['product_id']] : array('qty'=>0,'count'=>0);
+                $available = (float) $stock['qty'];
 
                 // Show update buttons only if status is empty or "Urgent"
                 if ($poInfo['item_action'] == "" || $poInfo['item_action'] == "Urgent") {
                     $actionValues = '
                         <a style="display:none;" title="Update Status" class="btn btn-sm green margin-top-10 getProductBatches" data-orderitemid="' . $poInfo['order_item_id'] . '" href="javascript:;">Update</a>
-                        <a title="Update Status" class="btn btn-sm green margin-top-10 openDispatchItemModal" data-username="' . $userInfo . '" data-productname="' . $poInfo['product_name'] . '" data-orderitemid="' . $poInfo['order_item_id'] . '" href="javascript:;">Update</a>';
+                        <a title="Issue material against this line" class="sdx-btn g sm openDispatchItemModal" data-username="' . e($userInfo) . '" data-productname="' . e($poInfo['product_name']) . '" data-orderitemid="' . $poInfo['order_item_id'] . '" href="javascript:;">Issue</a>';
+
+                    if ($available <= 0) {
+                        // The button stays clickable: the dialog explains why
+                        // nothing can be issued better than a dead button.
+                        $actionValues .= '<div class="po-sub po-warn">No batch in stock</div>';
+                    }
+                } else {
+                    $actionValues = '<span class="po-sub">—</span>';
                 }
 
-                
                 $type = "Customer";
                 if(!empty($poInfo['business_name'])){
                     $type = "Dealer";
                 }
+
+                // What is still to go out, with the ordered total under it —
+                // the way this column has always read. Deliberately NOT
+                // phrased as "dispatched": nothing has gone anywhere at this
+                // stage, the qty is only blocked against a D.O.
+                $qtyCell = '<div class="po-qty">' . \App\ProductInventory::qty($pending) . ' <span class="po-unit">Kg</span></div>'
+                    . '<div class="po-sub">(' . \App\ProductInventory::qty($ordered) . ')</div>';
+
+                if ($available <= 0) {
+                    $stockCell = '<span class="sdx-chip bad">None</span>';
+                } else {
+                    // Amber when this product cannot fill the line out of
+                    // stores, green when it can. The colour says it; the
+                    // wording that used to spell it out is gone.
+                    $tone = ($available + 0.0001 < $pending) ? 'amber' : 'green';
+
+                    // The cell stays a figure and a count. Which batches make
+                    // it up sits behind the icon beside it — hovering that is
+                    // the whole breakdown, batch number and qty.
+                    $stockCell = '<div class="po-qty ' . $tone . '">' . \App\ProductInventory::qty($available) . ' <span class="po-unit">Kg</span></div>'
+                        . '<div class="po-sub">' . $stock['count'] . ' batch' . ($stock['count'] == 1 ? '' : 'es')
+                        . ' <i class="fa fa-info-circle po-tip-ico" data-batches="' . e(json_encode($stock['list'])) . '"></i>'
+                        . '</div>';
+                }
+
                 $records["data"][] = array( 
-                    $poInfo['purchase_order']['po_ref_no_string'].'<br><small>'.
-                    date('d M Y',strtotime($poInfo['created_at'])).'<small>',  
-                    $type,  
-                    $userInfo,
-                    $poInfo['product_name'].'<br><small>('.$poInfo['product_code'].')</small>'.$item_action,
-                    $poInfo['actual_qty'] - $poInfo['dispatched_qty'].'<br><small>('.$poInfo['actual_qty'].')</small>',
+                    '<div class="po-ref">' . e($poInfo['purchase_order']['po_ref_no_string']) . '</div>'
+                        . '<div class="po-sub">' . date('d M Y', strtotime($poInfo['created_at'])) . '</div>',
+                    '<span class="sdx-chip ' . ($type == 'Dealer' ? 'req' : 'vol') . '">' . $type . '</span>',
+                    '<div class="po-name">' . e($userInfo) . '</div>',
+                    '<div class="po-name">' . e($poInfo['product_name']) . '</div>'
+                        . '<div class="po-sub">' . e($poInfo['product_code']) . '</div>'
+                        . ($item_action ? '<div style="margin-top:4px">' . $item_action . '</div>' : ''),
+                    $qtyCell,
+                    $stockCell,
                     $actionValues
                 );
             }
@@ -916,73 +1041,153 @@ class OrdersController extends Controller
         }
     }
 
-    public function undoFinalizeDo($saleInvoiceid,$poitemid){
-        $saleInvoiceItem = SaleInvoiceItem::where('sale_invoice_id',$saleInvoiceid)->first();
-        $details = PurchaseOrderItem::find($poitemid);
-        PurchaseOrderItem::where('id',$poitemid)->decrement('dispatched_qty',$saleInvoiceItem->qty);
-        Product::where('id',$details->product_id)->increment('current_stock',$saleInvoiceItem->qty);
-        SaleInvoice::where('id',$saleInvoiceid)->delete();
-        return redirect::to('/admin/finalize-do')->with('flash_message_success','Updated successfully');
+    /**
+     * Undo one planned line from Finalize D.O.
+     *
+     * Goes through App\Services\DispatchOrderService so the qty also goes
+     * back into the batch it was blocked from and the ledger debit is
+     * reversed — undoing here and undoing at D.O. Ready now give back exactly
+     * the same things.
+     */
+    public function undoFinalizeDo($saleInvoiceid,$poitemid,$itemid = null){
+        // The exact line, when the screen names it. An issue drawn from two
+        // batches puts two lines of the same PO item on one invoice, and
+        // undoing "one of them" would be a coin toss without this.
+        $saleInvoiceItem = $itemid
+            ? SaleInvoiceItem::where('id',$itemid)->where('sale_invoice_id',$saleInvoiceid)->first()
+            : null;
+
+        if(!$saleInvoiceItem){
+            $saleInvoiceItem = SaleInvoiceItem::where('sale_invoice_id',$saleInvoiceid)
+                ->where('purchase_order_item_id',$poitemid)
+                ->first();
+        }
+
+        // Older rows were saved without the PO line on them; fall back to the
+        // invoice alone so this link keeps working for them.
+        if(!$saleInvoiceItem){
+            $saleInvoiceItem = SaleInvoiceItem::where('sale_invoice_id',$saleInvoiceid)->first();
+        }
+
+        if(!$saleInvoiceItem){
+            return Redirect::to('/admin/finalize-do')->with('flash_message_error','That line has already been undone.');
+        }
+
+        try {
+            $result = app(DispatchOrderService::class)->undo($saleInvoiceItem);
+        } catch (ValidationException $e) {
+            return Redirect::to('/admin/finalize-do')->with('flash_message_error', $this->firstError($e));
+        }
+
+        return Redirect::to('/admin/finalize-do')->with('flash_message_success', $this->undoneMessage($result));
+    }
+
+    /**
+     * Undo one planned line from D.O. Ready, putting it back on PO Dispatch
+     * Planning.
+     *
+     * Only reachable while the D.O. has no invoice against it — the service
+     * refuses anything already billed, because that material has gone.
+     */
+    public function undoDoReady(Request $request){
+        $line = SaleInvoiceItem::where('id',$request->input('sale_invoice_item_id'))->first();
+
+        if(!$line){
+            return response()->json(['status'=>false,'message'=>'That line has already been undone.'],422);
+        }
+
+        try {
+            $result = app(DispatchOrderService::class)->undo($line);
+        } catch (ValidationException $e) {
+            return response()->json(['status'=>false,'message'=>$this->firstError($e)],422);
+        }
+
+        $message = $this->undoneMessage($result);
+
+        // The screen reloads after this, so the result is flashed for the
+        // reloaded page rather than shown in the dialog that is about to go.
+        Session::flash('flash_message_success', $message);
+
+        return response()->json([
+            'status'  => true,
+            'message' => $message,
+            'url'     => url('/admin/do-ready'),
+        ]);
+    }
+
+    /**
+     * The batches PO Dispatch Planning may offer for one order line, plus
+     * what the line still has pending.
+     *
+     * Asked of App\Services\ProductBatchService through the dispatch service,
+     * so batches that later come from production appear here by themselves,
+     * and only batches ticked "Used in Dispatch Order" on Add Incoming
+     * Material are offered.
+     */
+    public function poDispatchBatches(Request $request){
+        $item = PurchaseOrderItem::where('id',$request->input('order_item_id'))->first();
+
+        if(!$item){
+            return response()->json(['status'=>false,'batches'=>[],'pending_qty'=>0]);
+        }
+
+        return response()->json([
+            'status'      => true,
+            'pending_qty' => (int) $item->actual_qty - (int) $item->dispatched_qty,
+            'batches'     => app(DispatchOrderService::class)->batchesFor($item->product_id),
+        ]);
+    }
+
+    /** The first message out of a validation failure, for a flash or a toast. */
+    private function firstError(ValidationException $e){
+        foreach($e->errors() as $messages){
+            foreach((array) $messages as $message){
+                return $message;
+            }
+        }
+
+        return 'That could not be undone.';
+    }
+
+    private function undoneMessage(array $result){
+        $qty = \App\ProductInventory::qty($result['qty']);
+
+        return $result['batch_no']
+            ? $qty.' Kg has gone back into batch '.$result['batch_no'].' and the order line is pending again.'
+            : $qty.' Kg has gone back to the product and the order line is pending again.';
     } 
 
+    /**
+     * PO Dispatch Planning → Update: block a qty of one batch against this
+     * order line and open its D.O.
+     *
+     * Everything that moves lives in App\Services\DispatchOrderService, so
+     * what this does and what Undo gives back can never drift apart. The
+     * response shape is unchanged — {status,errors} or {status,url} — so the
+     * screen's existing error handling keeps working.
+     */
     public function UpdateProDispatchQty(Request $request){
         if($request->ajax()){
             $data = $request->all();
-            $orderitemDetails = PurchaseOrderItem::details($data['order_item_id']);
-            $requiredQty = $orderitemDetails['actual_qty'] - $orderitemDetails['dispatched_qty'];
-            $stocks = $data['issue_stock'];
-            $requestedStock = $data['issue_stock'];
-            if(!is_numeric($requestedStock)){
-                return response()->json(['status'=>false,'errors'=> array('total_stock_error'=>'Please enter the issue stock')]);
-            }
-            if($requestedStock > $requiredQty){
-                return response()->json(['status'=>false,'errors'=> array('total_stock_error'=>'Your requested issue qty must be less then or equal to '.$requiredQty)]);
-            }else{
-                $poinfo = PurchaseOrder::where('id',$orderitemDetails['purchase_order_id'])->first();
-                DB::beginTransaction();
-                //Create Sale Invoice
-                $createSO = new SaleInvoice;
-                //$createSO->sale_invoice_date = date('Y-m-d');
-                $createSO->purchase_order_id =  $orderitemDetails['purchase_order_id'];
-                $createSO->dealer_id =  $poinfo->dealer_id;
-                $createSO->customer_id =  $poinfo->customer_id;
-                $data['gst'] = 18;
-                $createSO->gst_per = $data['gst'];
-                $createSO->save();
-                //Create Sale Invoice Item
-                $saleOrderitem = new SaleInvoiceItem;
-                $saleOrderitem->sale_invoice_id = $createSO->id;
-                $saleOrderitem->purchase_order_item_id = $data['order_item_id'];
-                $saleOrderitem->batch_no = $data['batch_no'];
-                $saleOrderitem->product_id = $orderitemDetails['product_id'];
-                $saleOrderitem->qty = $requestedStock;
-                $saleOrderitem->price = $orderitemDetails['product_price'];
-                $saleOrderitem->subtotal = $orderitemDetails['product_price'] * $requestedStock;
-                $saleOrderitem->save();
-                $totalPrice = $orderitemDetails['product_price'] * $requestedStock;
-                $totatSaleAmt = $orderitemDetails['product_price'] * $requestedStock;
-                //Update sale invoice 
-                $calGST =  ($totatSaleAmt *$data['gst']) /100;
-                $totatSaleAmt = $totatSaleAmt + $calGST;
-                $updateSO = SaleInvoice::find($createSO->id);
-                $updateSO->price =  $totalPrice;
-                $updateSO->gst   = $calGST;
-                $updateSO->grand_total = $totatSaleAmt;
-                $updateSO->save();
-                //Update PO
-                PurchaseOrderItem::where('id',$orderitemDetails['id'])->increment('dispatched_qty',$requestedStock);
-                //Decrement Stock
-                Product::where('id',$orderitemDetails['product_id'])->decrement('current_stock',$requestedStock);
-                $getAllPO= PurchaseOrderItem::where('purchase_order_id',$orderitemDetails['purchase_order_id'])->whereColumn('actual_qty','!=','dispatched_qty')->count();
-                if($getAllPO == 0){
-                    PurchaseOrder::where('id',$orderitemDetails['purchase_order_id'])->update(['po_status'=>'executed']);
+
+            try {
+                app(DispatchOrderService::class)->issue($data);
+            } catch (ValidationException $e) {
+                $errors = array();
+
+                foreach($e->errors() as $key => $messages){
+                    $errors[$key] = is_array($messages) ? reset($messages) : $messages;
                 }
-                DB::commit();
-                return response()->json([
-                    'status' =>true,
-                    'url'  => url('/admin/po-dispatch-planning?dealer_info='.$data['dealer_info'].'&product_name='.$data['product_name'])
-                ]);
+
+                return response()->json(['status'=>false,'errors'=>$errors]);
+            } catch (\Exception $e) {
+                return response()->json(['status'=>false,'errors'=>array('total_stock_error'=>$e->getMessage())]);
             }
+
+            return response()->json([
+                'status' =>true,
+                'url'  => url('/admin/po-dispatch-planning?dealer_info='.$request->input('dealer_info').'&product_name='.$request->input('product_name'))
+            ]);
         }
     }
 
