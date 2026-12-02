@@ -75,6 +75,24 @@
    background:var(--g);border-color:var(--g);color:#fff}
 #rfPage .rf-pager .pagination>.disabled>span{color:#c3ccc7;background:#fafbfa}
 
+/* ── Delete ──
+   Live only while nothing has used the batch. When something has, the button
+   stays on screen but dead, because an action that silently disappears
+   leaves the desk wondering whether it ever existed. Hovering it says why. */
+#rfPage .rf-del{display:inline-flex;align-items:center;justify-content:center;gap:6px;
+   padding:6px 12px;border-radius:7px;background:var(--redS);color:var(--red);border:1px solid #f3c9c6;
+   text-decoration:none;font-size:12.5px;font-weight:600;white-space:nowrap;
+   transition:background-color .15s,color .15s,border-color .15s}
+#rfPage .rf-del:hover{background:var(--red);color:#fff;border-color:var(--red)}
+#rfPage .rf-del.off{background:#f4f6f5;border-color:var(--line);color:#b6c0ba;cursor:not-allowed}
+#rfPage .rf-del.off:hover{background:#f4f6f5;border-color:var(--line);color:#b6c0ba}
+
+/* Parented to <body> and positioned fixed, so it is never clipped by the
+   card and never lands relative to a positioned layout wrapper. */
+#rfTip{position:fixed;z-index:10060;display:none;max-width:260px;
+   background:#14241c;color:#fff;border-radius:9px;padding:9px 12px;font-size:12px;line-height:1.5;
+   box-shadow:0 10px 30px rgba(20,36,28,.3)}
+
 /* A toast for the flag changes, so a click is never silent. */
 #rfToast{position:fixed;right:22px;bottom:22px;z-index:10050;display:none;max-width:340px;
    background:#14241c;color:#fff;border-radius:9px;padding:12px 16px;font-size:12.5px;line-height:1.45;
@@ -185,8 +203,9 @@
                                 <th width="13%">Left In Batch</th>
                                 <th width="12%">Batch No.</th>
                                 <th width="17%">Allowed For</th>
-                                <th width="17%">Remarks</th>
-                                <th width="10%">Added By</th>
+                                <th width="14%">Remarks</th>
+                                <th width="9%">Added By</th>
+                                <th width="8%">Delete</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -245,6 +264,28 @@
                                         @endif
                                     </td>
                                     <td><div class="rf-sub strong">{{ $batch->addedby ? $batch->addedby->name : 'System' }}</div></td>
+                                    {{--
+                                       Deleting a batch takes back the stock it credited and
+                                       reverses its ledger line, so it is only offered while
+                                       nothing has used the batch. The server re-checks under
+                                       a lock, so this button is a convenience, not the guard.
+                                    --}}
+                                    <?php $why = isset($blocked[$batch->id]) ? $blocked[$batch->id] : null; ?>
+                                    <td>
+                                        @if($why)
+                                            <span class="rf-del off" data-why="{{$why}}">
+                                                <i class="fa fa-lock"></i> Delete
+                                            </span>
+                                        @else
+                                            <a href="javascript:;" class="rf-del RfDelete"
+                                               data-id="{{$batch->id}}"
+                                               data-batch="{{$batch->supplier_batch_no}}"
+                                               data-qty="{{\App\ProductInventory::qty($batch->stock)}}"
+                                               data-product="{{$batch->product_name}}">
+                                                <i class="fa fa-trash"></i> Delete
+                                            </a>
+                                        @endif
+                                    </td>
                                 </tr>
                             @endforeach
                         </tbody>
@@ -278,6 +319,33 @@
 </div>
 
 <div id="rfToast"></div>
+<div id="rfTip"></div>
+
+<div class="modal fade" id="RfDeleteModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-sm" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                <span aria-hidden="true">&times;</span>
+                </button>
+                <h5 class="modal-title">Delete this batch?</h5>
+            </div>
+            <div class="modal-body">
+                <p id="RfDeleteText" style="margin-bottom:10px"></p>
+                <p class="text-muted" style="font-size:12px;margin-bottom:0">
+                    The qty it credited is taken back out of stock and its ledger entry is reversed.
+                    This cannot be undone.
+                </p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button>
+                <form method="post" action="" id="RfDeleteForm" style="display:inline">@csrf
+                    <button type="submit" class="btn btn-danger" id="RfDeleteConfirm">Yes, delete it</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
 
 <script type="text/javascript">
 /* ══════════════ Allowed For ══════════════
@@ -298,6 +366,58 @@ function rfToast(message, bad){
 
     rfToastTimer = setTimeout(function(){ $('#rfToast').fadeOut(200); }, 3200);
 }
+
+/* ══════════════ Why a batch cannot be deleted ══════════════
+   The dead button says what is holding the batch on hover. One panel on
+   <body> follows whichever button is hovered. */
+$(document).on('mouseenter', '#rfPage .rf-del.off', function(){
+    var why = $(this).attr('data-why');
+
+    if (!why) { return; }
+
+    var $tip = $('#rfTip').appendTo('body').text(why).show();
+    var box  = this.getBoundingClientRect();
+    var top  = box.bottom + 7;
+
+    if (box.bottom + $tip.outerHeight() + 16 > window.innerHeight) {
+        top = Math.max(8, box.top - $tip.outerHeight() - 7);
+    }
+
+    $tip.css({
+        top:  top,
+        left: Math.max(8, Math.min(box.left, window.innerWidth - $tip.outerWidth() - 12))
+    });
+});
+
+$(document).on('mouseleave', '#rfPage .rf-del.off', function(){
+    $('#rfTip').hide();
+});
+
+/* ══════════════ Delete ══════════════
+   Confirmed first — it takes stock back out and cannot be undone — and
+   submitted once, however many times the button is pressed. */
+var RF_DELETING = false;
+
+$(document).on('click', '#rfPage .RfDelete', function(){
+    var $b = $(this);
+
+    RF_DELETING = false;
+    $('#RfDeleteText').text(
+        'Batch ' + $b.data('batch') + ' of ' + $b.data('product')
+        + ' (' + $b.data('qty') + ' Kg) will be removed.'
+    );
+    $('#RfDeleteForm').attr('action', '{{url('admin/delete-osp-entry')}}/' + $b.data('id'));
+    $('#RfDeleteConfirm').prop('disabled', false).text('Yes, delete it');
+    $('#RfDeleteModal').modal('show');
+});
+
+$(document).on('submit', '#RfDeleteForm', function(){
+    if (RF_DELETING) { return false; }
+
+    RF_DELETING = true;
+    $('#RfDeleteConfirm').prop('disabled', true).text('Deleting…');
+    $('.loadingDiv').show();
+});
 
 $(document).on('click', '#rfPage .rf-pill', function(){
     var $pill = $(this);

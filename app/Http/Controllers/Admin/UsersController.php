@@ -937,7 +937,54 @@ class UsersController extends Controller
         $userinfo = User::where('id', $userid)->first();
         $userinfo = json_decode(json_encode($userinfo), true);
 
-        return view('admin.users.update-roles')->with(compact('title', 'userid', 'getRoleDetails', 'getModules', 'userinfo'));
+        /*
+         | The screen used to be one flat list of every module, which is 69
+         | checkboxes in a row with nothing to tell the admin where one part
+         | of the system ends and the next begins. The sidebar already groups
+         | them two deep, so the same grouping is used here: a module's parent
+         | is the section it belongs to.
+         |
+         | Anything whose parent cannot be resolved — a module hung off a
+         | parent that was removed or is itself a child — lands in "Others"
+         | rather than vanishing from the screen.
+         */
+        $parents = Module::where('parent_id', 'ROOT')->get()->keyBy('id');
+        $groups  = [];
+
+        foreach ($getModules as $module) {
+            $parent = $parents->get($module['parent_id']);
+
+            $key = $parent ? $parent->id : 'others';
+
+            if (!isset($groups[$key])) {
+                $groups[$key] = [
+                    'name'    => $parent ? $parent->name : 'Others',
+                    'icon'    => $parent && $parent->icon ? $parent->icon : 'fa fa-folder-o',
+                    // Others sits last whatever its members' sort orders are.
+                    'sort'    => $parent ? (int) $parent->sortorder : PHP_INT_MAX,
+                    'modules' => [],
+                ];
+            }
+
+            $groups[$key]['modules'][] = $module;
+        }
+
+        // Sidebar order, then the module order inside each section.
+        uasort($groups, function ($a, $b) {
+            return $a['sort'] === $b['sort']
+                ? strcmp($a['name'], $b['name'])
+                : $a['sort'] - $b['sort'];
+        });
+
+        foreach ($groups as $key => $group) {
+            usort($groups[$key]['modules'], function ($a, $b) {
+                return (int) $a['sortorder'] === (int) $b['sortorder']
+                    ? strcmp($a['name'], $b['name'])
+                    : (int) $a['sortorder'] - (int) $b['sortorder'];
+            });
+        }
+
+        return view('admin.users.update-roles')->with(compact('title', 'userid', 'getRoleDetails', 'getModules', 'groups', 'userinfo'));
     }
 
 

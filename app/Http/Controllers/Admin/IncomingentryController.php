@@ -316,9 +316,13 @@ class IncomingentryController extends Controller
 
         $batches = $batches->orderBy('product_inventories.id', 'DESC')->paginate(25);
 
+        // Why each batch on this page may not be deleted, keyed by id, asked
+        // for the whole page at once rather than per row.
+        $blocked = app(\App\Services\BatchEntryService::class)->blockedReasons($batches);
+
         $title = "Ready for Dispatch Material Entries";
 
-        return View::make('admin.entries.rfdm')->with(compact('title', 'batches', 'data'));
+        return View::make('admin.entries.rfdm')->with(compact('title', 'batches', 'data', 'blocked'));
     }
 
     /**
@@ -365,9 +369,34 @@ class IncomingentryController extends Controller
         ]);
     }
 
+    /**
+     * Delete a batch that was received by mistake.
+     *
+     * Receiving a batch credits stock and writes a ledger line, so deleting
+     * one has to take all of that back — and only while nothing has used the
+     * batch. App\Services\BatchEntryService owns both the test and the
+     * reversal, and re-checks under a lock, so a stale page cannot delete a
+     * batch that was dispatched from a minute ago.
+     *
+     * The row used to be removed with a bare delete(), which left the stock
+     * it had credited behind and orphaned anything pointing at it.
+     */
     public function deleteOspEntry($id){
-    	ProductInventory::where('id',$id)->delete();
-    	return redirect()->back()->with('flash_message_success','Record has been deleted successfully');
+        $batch = ProductInventory::where('id',$id)->first();
+
+        if(!$batch){
+            return Redirect::back()->with('flash_message_error','That batch has already been deleted.');
+        }
+
+        $batchNo = $batch->supplier_batch_no;
+        $reason  = app(\App\Services\BatchEntryService::class)->delete($batch);
+
+        if($reason !== null){
+            return Redirect::back()->with('flash_message_error',$reason);
+        }
+
+        return Redirect::back()->with('flash_message_success',
+            'Batch '.$batchNo.' has been deleted and its stock taken back out.');
     }
 
     public function labelsEntry(Request $Request){

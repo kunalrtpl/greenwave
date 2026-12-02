@@ -409,6 +409,16 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		Route::match(['get', 'post'], 'delete-rm-entry/{id}', 'IncomingentryController@deleteRmEntry');
 		Route::match(['get', 'post'], '/entry/srm', 'IncomingentryController@srmProductsEntry');
 		Route::match(['get', 'post'], '/entry/rfdm', 'IncomingentryController@rfdmProductsEntry');
+
+		/*
+		 | Stock Adjustment — stores writing a batch down. The view route is
+		 | the one database/migrations/..._add_stock_adjustment_module.php
+		 | registers in `modules`, so the sidebar and the role screen both
+		 | find it.
+		 */
+		Route::get('/stock-adjustment', 'StockAdjustmentController@index');
+		Route::post('/stock-adjustment', 'StockAdjustmentController@store');
+		Route::get('/stock-adjustment/history', 'StockAdjustmentController@history');
 		// Flip one Allowed For flag on an RFD batch, from the entry list.
 		Route::post('/inventory/batch-usage', 'IncomingentryController@updateBatchUsage');
 		Route::match(['get', 'post'], '/entry/ihp', 'IncomingentryController@ihpProductsEntry');
