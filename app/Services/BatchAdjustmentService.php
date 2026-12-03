@@ -47,6 +47,17 @@ class BatchAdjustmentService
     /** Everything this service writes to the log is tagged with this. */
     const LOG_TAG = '[batch-adjust]';
 
+    /**
+     * What a reversal's reference_no starts with, followed by the id of the
+     * write-off it took back — "reversal:412".
+     *
+     * Several write-offs can sit against one batch, so a reversal has to say
+     * which one it undid or Undo could be offered twice for the same line.
+     * It goes in reference_no rather than in a new column because the ledger
+     * is already the record and this keeps it one table.
+     */
+    const REVERSAL_OF = 'reversal:';
+
     /** What stores may give as a reason, in the order they are offered. */
     public static function reasons()
     {
@@ -105,7 +116,11 @@ class BatchAdjustmentService
                 'reference'      => $batch->model,
                 'batch_no'       => $batch->batchNo,
                 'reason'         => $reason,
-                'notes'          => $remarks,
+                // The reason leads, the desk's own words follow. Kept in
+                // notes because that is the field the history shows: the
+                // auto remark beside it is a sentence about the movement,
+                // not something to read back in a table cell.
+                'notes'          => $reason . ($remarks !== '' ? ' — ' . $remarks : ''),
                 'allow_negative' => true,
             ]);
 
@@ -125,6 +140,83 @@ class BatchAdjustmentService
                 ]);
 
             return $line;
+        });
+    }
+
+    /**
+     * Takes a write-off back — the qty returns to the batch it came off.
+     *
+     * Admin typed the wrong figure, or wrote off the wrong batch. The qty
+     * goes back where it came from and the ledger gains a credit naming the
+     * line it reversed, so both the mistake and the correction stay on the
+     * record: nothing is deleted, because a stock book that can be edited
+     * after the fact is not a record of anything.
+     *
+     * @param  int $ledgerId the write-off's ledger line
+     * @return array ['qty' => float, 'batch_no' => string]
+     * @throws ValidationException
+     */
+    public function undo($ledgerId)
+    {
+        return DB::transaction(function () use ($ledgerId) {
+
+            $line = ProductStockLedger::where('id', $ledgerId)
+                ->where('source', ProductStockService::SOURCE_ADJUSTMENT)
+                ->where('entry_type', ProductStockLedger::ENTRY_DEBIT)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$line) {
+                $this->refuse('undo', 'That write-off no longer exists.');
+            }
+
+            $already = ProductStockLedger::where('reference_type', $line->reference_type)
+                ->where('reference_id', $line->reference_id)
+                ->where('entry_type', ProductStockLedger::ENTRY_CREDIT)
+                ->where('reference_no', self::REVERSAL_OF . $line->id)
+                ->exists();
+
+            if ($already) {
+                $this->refuse('undo', 'That write-off has already been undone.');
+            }
+
+            $ref   = $this->refFor($line);
+            $batch = $ref ? array_get(app(ProductBatchService::class)->lock([$ref]), $ref) : null;
+
+            if (!$batch) {
+                $this->refuse('undo', 'The batch this came off no longer exists, so the qty has nowhere to go back to.');
+            }
+
+            $qty = round((float) $line->qty, 3);
+
+            // Back into the batch it came out of, through its own source.
+            $batch->release($qty);
+
+            ProductStockService::credit($line->product_id, $qty, [
+                'bucket'       => ProductStock::BUCKET_INCOMING,
+                'source'       => ProductStockService::SOURCE_ADJUSTMENT,
+                'reference'    => $batch->model,
+                // What makes this reversal findable from the line it undid.
+                'reference_no' => self::REVERSAL_OF . $line->id,
+                'batch_no'     => $batch->batchNo,
+                'reason'       => 'Write-off undone',
+                'notes'        => $line->notes,
+            ]);
+
+            if ($line->product_id) {
+                DB::table('products')->where('id', $line->product_id)->increment('current_stock', $qty);
+            }
+
+            Log::info(self::LOG_TAG . ' write-off #' . $line->id . ' undone, '
+                . ProductInventory::qty($qty) . ' Kg back into batch ' . $batch->batchNo, [
+                    'ledger_id'  => $line->id,
+                    'batch_ref'  => $batch->ref(),
+                    'product_id' => $line->product_id,
+                    'qty'        => $qty,
+                    'by'         => \Auth::check() ? \Auth::user()->id : null,
+                ]);
+
+            return ['qty' => $qty, 'batch_no' => $batch->batchNo];
         });
     }
 
@@ -199,22 +291,40 @@ class BatchAdjustmentService
         }
 
         // Stores' own write-downs, and anything that reversed one.
-        foreach (ProductStockLedger::where('reference_type', get_class($batch->model))
-                    ->where('reference_id', $batch->model->getKey())
-                    ->where('source', ProductStockService::SOURCE_ADJUSTMENT)
-                    ->orderBy('id')->get() as $line) {
+        $adjustments = ProductStockLedger::where('reference_type', get_class($batch->model))
+            ->where('reference_id', $batch->model->getKey())
+            ->where('source', ProductStockService::SOURCE_ADJUSTMENT)
+            ->orderBy('id')->get();
 
+        // Which write-offs have already been taken back, so the screen can
+        // offer Undo once and only once.
+        $undone = [];
+
+        foreach ($adjustments as $line) {
+            if ($line->entry_type === ProductStockLedger::ENTRY_CREDIT
+                && preg_match('/^' . self::REVERSAL_OF . '(\d+)$/', (string) $line->reference_no, $m)) {
+                $undone[(int) $m[1]] = true;
+            }
+        }
+
+        foreach ($adjustments as $line) {
             $isOut = $line->entry_type === ProductStockLedger::ENTRY_DEBIT;
 
             $rows[] = [
                 'on'   => substr((string) $line->created_at, 0, 10),
                 'at'   => (string) $line->created_at,
-                'what' => $isOut ? 'Written off by stores' : 'Write-off reversed',
+                'what' => $isOut ? 'Written off by stores' : 'Write-off undone',
                 'kind' => $isOut ? 'adjust' : 'in',
                 'who'  => $line->created_by_name,
                 'in'   => $isOut ? 0 : (float) $line->qty,
                 'out'  => $isOut ? (float) $line->qty : 0,
-                'note' => $line->notes ?: $line->remarks,
+                // Only what was written for this line. remarks is the
+                // ledger's own sentence about the movement and reads as
+                // noise here — it already repeats the title and the name.
+                'note' => $line->notes,
+                // Only a write-off that has not been taken back can be.
+                'undo_id' => ($isOut && empty($undone[$line->id])) ? $line->id : null,
+                'undone'  => $isOut && !empty($undone[$line->id]),
             ];
         }
 
@@ -227,7 +337,9 @@ class BatchAdjustmentService
 
         foreach ($rows as $i => $row) {
             $balance = round($balance + $row['in'] - $row['out'], 3);
+
             $rows[$i]['balance'] = $balance;
+            $rows[$i] += ['undo_id' => null, 'undone' => false];
         }
 
         return $rows;
@@ -272,6 +384,28 @@ class BatchAdjustmentService
             'out'  => 0,
             'note' => null,
         ];
+    }
+
+    /**
+     * The batch reference behind a ledger line.
+     *
+     * The line names the source's own row, so the reference is rebuilt by
+     * asking each source whether that row is one of its own. One source
+     * today; the loop is what keeps this working when there are two.
+     */
+    private function refFor(ProductStockLedger $line)
+    {
+        foreach (app(ProductBatchService::class)->sources() as $source) {
+            $ref = $source->key() . ':' . $line->reference_id;
+
+            $batch = array_get(app(ProductBatchService::class)->find([$ref]), $ref);
+
+            if ($batch && get_class($batch->model) === $line->reference_type) {
+                return $ref;
+            }
+        }
+
+        return null;
     }
 
     /** Everything that has left a batch, for sources that do not say what they opened with. */

@@ -127,6 +127,34 @@
 #SaHistoryModal .sa-tally.off{color:#d14343}
 #SaHistoryModal .sa-none{padding:40px;text-align:center;color:#7b8a82;font-size:13px}
 
+/* Undo sits in the particulars cell, on the write-off it would take back. */
+#SaHistoryModal .sa-undo{display:inline-flex;align-items:center;gap:5px;margin-top:6px;
+   padding:3px 9px;border-radius:6px;background:#fdeceb;color:#d14343;border:1px solid #f3c9c6;
+   text-decoration:none;font-size:11px;font-weight:600;
+   transition:background-color .15s,color .15s}
+#SaHistoryModal .sa-undo:hover{background:#d14343;color:#fff;border-color:#d14343}
+#SaHistoryModal .sa-undo.busy{opacity:.5;pointer-events:none}
+#SaHistoryModal .sa-was{display:inline-block;margin-top:6px;padding:3px 9px;border-radius:6px;
+   background:#eef2f0;color:#7b8a82;font-size:11px;font-weight:600}
+#SaHistoryModal .sa-uerr{font-size:11px;color:#d14343;margin-top:5px;font-weight:600}
+
+/* The confirm step. Drawn inside the row rather than as a second modal:
+   Bootstrap stacks backdrops badly, and asking right where the action is
+   keeps the line being undone in view while the question is answered. */
+#SaHistoryModal .sa-ask{margin-top:8px;border:1.4px solid #f3c9c6;background:#fdeceb;
+   border-radius:8px;padding:10px 12px}
+#SaHistoryModal .sa-ask .q{font-size:12px;font-weight:700;color:#b93636;line-height:1.45}
+#SaHistoryModal .sa-ask .d{font-size:11px;color:#8a5f5c;margin-top:3px;line-height:1.45}
+#SaHistoryModal .sa-ask .b{display:flex;gap:7px;margin-top:9px}
+#SaHistoryModal .sa-ask .b a{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;
+   border-radius:6px;font-size:11.5px;font-weight:600;text-decoration:none;cursor:pointer}
+#SaHistoryModal .sa-ask .b .yes{background:#d14343;color:#fff;border:1px solid #d14343}
+#SaHistoryModal .sa-ask .b .yes:hover{background:#b93636}
+#SaHistoryModal .sa-ask .b .no{background:#fff;color:#55636d;border:1px solid #e6ebe8}
+#SaHistoryModal .sa-ask .b .no:hover{border-color:#c6d2cc;color:#14241c}
+#SaHistoryModal .sa-ask.busy{opacity:.55;pointer-events:none}
+#SaHistoryModal tr.gone .pt,#SaHistoryModal tr.gone .n{text-decoration:line-through;opacity:.55}
+
 @media(max-width:900px){
    #saPage{padding:16px}
    #saPage .sdx-head{flex-direction:column}
@@ -475,10 +503,23 @@ $(document).on('click', '#saPage .SaHistory', function(){
             if (r.note) { notes.push(saEsc(r.note)); }
             if (r.who)  { notes.push('by ' + saEsc(r.who)); }
 
-            html += '<tr>'
+            /* A write-off can be taken back while nothing has taken it
+               back yet; once it has, the row is struck through so both the
+               mistake and the correction stay readable. */
+            var tail = '';
+
+            if (r.undo_id) {
+                tail = '<a href="javascript:;" class="sa-undo" data-ledger="' + r.undo_id + '"'
+                     + ' data-qty="' + r.out + '"><i class="fa fa-undo"></i> Undo this write-off</a>';
+            } else if (r.undone) {
+                tail = '<span class="sa-was">Undone</span>';
+            }
+
+            html += '<tr' + (r.undone ? ' class="gone"' : '') + '>'
                  +    '<td class="dt">' + saDate(r.on) + '</td>'
                  +    '<td><div class="pt">' + saEsc(r.what) + '</div>'
                  +        (notes.length ? '<div class="pn">' + notes.join(' &middot; ') + '</div>' : '')
+                 +        tail
                  +    '</td>'
                  +    '<td class="n pos">' + (r['in'] > 0 ? r['in'].toFixed(3) : '<span class="nil">&mdash;</span>') + '</td>'
                  +    '<td class="n neg">' + (r.out > 0 ? r.out.toFixed(3) : '<span class="nil">&mdash;</span>') + '</td>'
@@ -520,5 +561,88 @@ $(document).on('click', '#saPage .SaHistory', function(){
             + 'That history could not be loaded.</div>');
     });
 });
+
+/* ══════════════ Undo a write-off ══════════════
+   The qty goes back into the batch it came off. Both lines stay in the
+   ledger — the write-off and the line that took it back — because a stock
+   book that can be edited after the fact records nothing.
+
+   Asked first, because it moves stock. The question is drawn into the row
+   instead of a second modal: Bootstrap stacks backdrops badly, and this way
+   the line being undone stays in view while it is answered. */
+var SA_UNDOING = false;
+
+$(document).on('click', '#SaHistBody .sa-undo', function(){
+    if (SA_UNDOING) { return; }
+
+    var $b    = $(this);
+    var batch = $('#SaHistBatch').text();
+
+    // One question at a time.
+    $('#SaHistBody .sa-ask').remove();
+    $('#SaHistBody .sa-undo').show();
+    $b.hide();
+
+    $b.after(
+        '<div class="sa-ask" data-ledger="' + $b.data('ledger') + '">'
+      +   '<div class="q">Undo this write-off?</div>'
+      +   '<div class="d">' + $b.data('qty') + ' Kg goes back into batch ' + saEsc(batch) + '. '
+      +     'The write-off stays on the record with the line that took it back.</div>'
+      +   '<div class="b">'
+      +     '<a class="yes"><i class="fa fa-undo"></i> Yes, undo it</a>'
+      +     '<a class="no">Cancel</a>'
+      +   '</div>'
+      + '</div>'
+    );
+
+    // The panel scrolls, and a question nobody can see is not a question.
+    var $box = $b.next('.sa-ask');
+    var $pane = $('#SaHistBody').closest('.modal-body');
+
+    if ($box.length && $pane.length) {
+        var below = $box[0].getBoundingClientRect().bottom - $pane[0].getBoundingClientRect().bottom;
+
+        if (below > -8) {
+            $pane.animate({ scrollTop: $pane.scrollTop() + below + 16 }, 180);
+        }
+    }
+});
+
+$(document).on('click', '#SaHistBody .sa-ask .no', function(){
+    $(this).closest('.sa-ask').prev('.sa-undo').show().end().remove();
+});
+
+$(document).on('click', '#SaHistBody .sa-ask .yes', function(){
+    if (SA_UNDOING) { return; }
+
+    var $ask = $(this).closest('.sa-ask');
+
+    SA_UNDOING = true;
+    $ask.addClass('busy').find('.q').html('<i class="fa fa-spinner fa-spin"></i> Undoing…');
+    $('.loadingDiv').show();
+
+    $.ajax({
+        url: '/admin/stock-adjustment/undo',
+        type: 'POST',
+        data: { ledger_id: $ask.data('ledger') },
+        success: function(res){
+            // The listing behind this has to redraw too — the batch now
+            // holds more than the row says.
+            window.location.href = res.url;
+        },
+        error: function(xhr){
+            SA_UNDOING = false;
+            $('.loadingDiv').hide();
+
+            var $btn = $ask.prev('.sa-undo');
+            $ask.remove();
+            $btn.show().closest('td').find('.sa-uerr').remove();
+            $btn.after('<div class="sa-uerr">'
+                + ((xhr.responseJSON && xhr.responseJSON.message) || 'That could not be undone.')
+                + '</div>');
+        }
+    });
+});
+
 </script>
 @stop

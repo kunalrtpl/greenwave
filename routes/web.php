@@ -419,6 +419,7 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		Route::get('/stock-adjustment', 'StockAdjustmentController@index');
 		Route::post('/stock-adjustment', 'StockAdjustmentController@store');
 		Route::get('/stock-adjustment/history', 'StockAdjustmentController@history');
+		Route::post('/stock-adjustment/undo', 'StockAdjustmentController@undo');
 		// Flip one Allowed For flag on an RFD batch, from the entry list.
 		Route::post('/inventory/batch-usage', 'IncomingentryController@updateBatchUsage');
 		Route::match(['get', 'post'], '/entry/ihp', 'IncomingentryController@ihpProductsEntry');

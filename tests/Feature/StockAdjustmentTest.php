@@ -74,7 +74,9 @@ class StockAdjustmentTest extends TestCase
         $this->assertSame(ProductStockLedger::ENTRY_DEBIT, $line->entry_type);
         $this->assertEquals(12, $line->qty);
         $this->assertSame('ADJ-LEDGER', $line->batch_no);
-        $this->assertSame('Drum split in the van', $line->notes);
+        // The reason leads, the desk's own words follow — this is what the
+        // history shows, so it has to read on its own.
+        $this->assertSame('Leaked — Drum split in the van', $line->notes);
         $this->assertContains('Leaked', $line->remarks, 'the reason reads in the remark');
         $this->assertSame($this->admin->name, $line->created_by_name, 'and who did it');
     }
@@ -245,8 +247,162 @@ class StockAdjustmentTest extends TestCase
 
         $this->assertNotNull($written);
         $this->assertSame($this->admin->name, $written['who']);
-        $this->assertSame('Past shelf life', $written['note']);
+        $this->assertSame('Expired — Past shelf life', $written['note']);
         $this->assertEquals(8, $written['out']);
+    }
+
+    /** With no remark of its own, the line still says why. */
+    /** @test */
+    public function the_reason_shows_even_when_no_remark_was_written()
+    {
+        $batch = $this->received(100, 'ADJ-BARE');
+
+        $this->writeOff($batch, 5, 'Damaged', '')->assertStatus(302);
+
+        $written = null;
+
+        foreach ($this->history($batch) as $row) {
+            if ($row['what'] === 'Written off by stores') { $written = $row; }
+        }
+
+        $this->assertSame('Damaged', $written['note'],
+            'the reason alone, not the ledger\'s own sentence about the movement');
+    }
+
+    /* ─────────────────────────── Undoing ─────────────────────────── */
+
+    /** @test */
+    public function a_write_off_can_be_undone_and_the_qty_goes_back_to_the_batch()
+    {
+        $batch = $this->received(100, 'UND-OK');
+        $stock = $this->currentStock();
+
+        $this->writeOff($batch, 30)->assertStatus(302);
+        $this->assertEquals(70, $this->leftIn($batch));
+
+        $this->undo($this->lastWriteOff($batch))->assertStatus(200)->assertJson(['status' => true]);
+
+        $this->assertEquals(100, $this->leftIn($batch), 'back in the batch it came off');
+        $this->assertEquals($stock, $this->currentStock(), 'and back in the old balance');
+    }
+
+    /** Both lines stay: the mistake and the correction. */
+    /** @test */
+    public function undoing_leaves_the_write_off_on_the_record()
+    {
+        $batch = $this->received(100, 'UND-RECORD');
+
+        $this->writeOff($batch, 20, 'Damaged')->assertStatus(302);
+        $debit = $this->lastWriteOff($batch);
+
+        $this->undo($debit)->assertStatus(200);
+
+        $lines = ProductStockLedger::where('reference_type', ProductInventory::class)
+            ->where('reference_id', $batch->id)
+            ->where('source', ProductStockService::SOURCE_ADJUSTMENT)
+            ->orderBy('id')->get();
+
+        $this->assertCount(2, $lines, 'nothing is deleted');
+        $this->assertSame(ProductStockLedger::ENTRY_DEBIT, $lines->first()->entry_type);
+        $this->assertSame(ProductStockLedger::ENTRY_CREDIT, $lines->last()->entry_type);
+        $this->assertSame('reversal:' . $debit, $lines->last()->reference_no,
+            'and the reversal names the line it took back');
+    }
+
+    /** @test */
+    public function the_same_write_off_cannot_be_undone_twice()
+    {
+        $batch = $this->received(100, 'UND-TWICE');
+
+        $this->writeOff($batch, 25)->assertStatus(302);
+        $debit = $this->lastWriteOff($batch);
+
+        $this->undo($debit)->assertStatus(200);
+        $this->undo($debit)->assertStatus(422);
+
+        $this->assertEquals(100, $this->leftIn($batch), 'the qty came back once, not twice');
+    }
+
+    /**
+     * Two write-offs against one batch are undone one at a time — the
+     * reversal names which, so the other stays standing.
+     *
+     * @test
+     */
+    public function one_of_several_write_offs_can_be_undone_on_its_own()
+    {
+        $batch = $this->received(100, 'UND-PICK');
+
+        $this->writeOff($batch, 10, 'Damaged')->assertStatus(302);
+        $first = $this->lastWriteOff($batch);
+
+        $this->writeOff($batch, 15, 'Leaked')->assertStatus(302);
+        $second = $this->lastWriteOff($batch);
+
+        $this->assertEquals(75, $this->leftIn($batch));
+
+        $this->undo($first)->assertStatus(200);
+
+        $this->assertEquals(85, $this->leftIn($batch), 'only the first came back');
+        $this->assertSame(1, $this->undoneCount($batch));
+
+        // And the one still standing can still be taken back.
+        $this->undo($second)->assertStatus(200);
+        $this->assertEquals(100, $this->leftIn($batch));
+    }
+
+    /** @test */
+    public function the_history_offers_undo_only_on_write_offs_that_still_stand()
+    {
+        $batch = $this->received(100, 'UND-HIST');
+
+        $this->writeOff($batch, 10)->assertStatus(302);
+        $this->writeOff($batch, 10)->assertStatus(302);
+        $this->undo($this->lastWriteOff($batch))->assertStatus(200);
+
+        $offered = 0;
+        $undone  = 0;
+
+        foreach ($this->history($batch) as $row) {
+            if (!empty($row['undo_id'])) { $offered++; }
+            if (!empty($row['undone']))  { $undone++; }
+        }
+
+        $this->assertSame(1, $offered, 'the one still standing');
+        $this->assertSame(1, $undone, 'and the one already taken back');
+    }
+
+    /** @test */
+    public function the_history_still_tallies_after_an_undo()
+    {
+        $batch = $this->received(100, 'UND-TALLY');
+
+        $this->writeOff($batch, 40)->assertStatus(302);
+        $this->undo($this->lastWriteOff($batch))->assertStatus(200);
+
+        $rows = $this->history($batch);
+        $last = end($rows);
+
+        $this->assertEquals($this->leftIn($batch), $last['balance'],
+            'write-off out, undo back in, closing on the batch figure');
+        $this->assertEquals(100, $last['balance']);
+    }
+
+    /** @test */
+    public function only_a_real_write_off_can_be_undone()
+    {
+        $batch = $this->received(100, 'UND-BOGUS');
+
+        // The receipt's own credit is not a write-off, so it is not undoable.
+        $credit = ProductStockLedger::where('reference_type', ProductInventory::class)
+            ->where('reference_id', $batch->id)
+            ->where('source', ProductStockService::SOURCE_INCOMING_MATERIAL)
+            ->value('id');
+
+        $this->undo($credit)->assertStatus(422);
+        $this->undo(99999999)->assertStatus(422);
+
+        $this->assertEquals(100, $this->leftIn($batch));
     }
 
     /* ─────────────────────────── The screen ─────────────────────────── */
@@ -308,6 +464,33 @@ class StockAdjustmentTest extends TestCase
             'remarks'         => $remarks,
             'adjustment_date' => date('Y-m-d'),
         ]);
+    }
+
+    private function undo($ledgerId)
+    {
+        return $this->actingAs($this->admin)
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+            ->post('/admin/stock-adjustment/undo', ['ledger_id' => $ledgerId]);
+    }
+
+    /** The id of the most recent write-off against a batch. */
+    private function lastWriteOff(ProductInventory $batch)
+    {
+        return ProductStockLedger::where('reference_type', ProductInventory::class)
+            ->where('reference_id', $batch->id)
+            ->where('source', ProductStockService::SOURCE_ADJUSTMENT)
+            ->where('entry_type', ProductStockLedger::ENTRY_DEBIT)
+            ->orderBy('id', 'DESC')
+            ->value('id');
+    }
+
+    private function undoneCount(ProductInventory $batch)
+    {
+        return ProductStockLedger::where('reference_type', ProductInventory::class)
+            ->where('reference_id', $batch->id)
+            ->where('source', ProductStockService::SOURCE_ADJUSTMENT)
+            ->where('entry_type', ProductStockLedger::ENTRY_CREDIT)
+            ->count();
     }
 
     private function history(ProductInventory $batch)

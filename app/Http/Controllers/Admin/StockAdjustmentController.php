@@ -129,6 +129,35 @@ class StockAdjustmentController extends Controller
         ]);
     }
 
+    /**
+     * Take a write-off back.
+     *
+     * The qty goes into the batch it came off and the ledger keeps both
+     * lines — the mistake and the correction — because a stock book that can
+     * be edited after the fact records nothing.
+     */
+    public function undo(Request $request)
+    {
+        try {
+            $result = app(BatchAdjustmentService::class)->undo($request->input('ledger_id'));
+        } catch (ValidationException $e) {
+            return response()->json(['status' => false, 'message' => $this->firstError($e)], 422);
+        }
+
+        $message = ProductInventory::qty($result['qty']) . ' Kg has gone back into batch '
+            . $result['batch_no'] . '.';
+
+        // The screen reloads after this, so the result is flashed for the
+        // page that is about to be drawn.
+        Session::flash('flash_message_success', $message);
+
+        return response()->json([
+            'status'  => true,
+            'message' => $message,
+            'url'     => url('/admin/stock-adjustment'),
+        ]);
+    }
+
     /** One batch by reference, from whichever source owns it. */
     private function batch($ref)
     {
