@@ -26,178 +26,180 @@ use Validator;
 class ProductsController extends Controller
 {
     //
-    public function products(Request $Request){
-        Session::put('active','products'); 
-        if($Request->ajax()){
-            $conditions = array();
-            $data = $Request->input();
-            $querys = Product::with(['latest_pro_pricing','pro_checklist','weightages','pricings']);
-            if(!empty($data['product_name'])){
-                $querys = $querys->where('product_name','like','%'.$data['product_name'].'%');
-            }
-            if(isset($data['product_type']) && $data['product_type'] >=0){
-                $querys = $querys->where('is_trader_product',$data['product_type']);
-            }
-            if(!empty($data['product_code'])){
-                $querys = $querys->where('product_code','like','%'.$data['product_code'].'%');
-            }
-            if(!empty($data['hsn_code'])){
-                $querys = $querys->where('hsn_code','like','%'.$data['hsn_code'].'%');
-            }
-            if(isset($data['not_available']) && $data['not_available'] >= 0){
-                $querys = $querys->where('not_available', $data['not_available']);
-            }
-            if(isset($data['discontinued']) && $data['discontinued'] >= 0){
-                $querys = $querys->where('discontinued', $data['discontinued']);
-            }
-            if(!empty($data['status'])){
-                if($data['status'] =="Active"){
-                    $querys = $querys->where('status',1);
-                }else if($data['status'] =="Inactive"){
-                    $querys = $querys->where('status',0);
-                }
-            }
-            $iDisplayLength = intval($_REQUEST['length']);
-            $iDisplayStart = intval($_REQUEST['start']);
-            $iDisplayLength = $iDisplayLength < 0 ? $iTotalRecords : $iDisplayLength; 
-            $iTotalRecords = $querys->where($conditions)->count();
-            $querys =  $querys->where($conditions)
-                        ->skip($iDisplayStart)->take($iDisplayLength)
-                        ->OrderBy('products.id','DESC')
-                        ->get();
-            $sEcho = intval($_REQUEST['draw']);
-            $records = array();
-            $records["data"] = array(); 
-            $end = $iDisplayStart + $iDisplayLength;
-            $end = $end > $iTotalRecords ? $iTotalRecords : $end;
-            $i=$iDisplayStart;
-            $querys=json_decode( json_encode($querys), true);
+    /**
+     * Finished products, as a list the desk can work.
+     *
+     * Rebuilt off DataTables and onto a plain paginated query. The old
+     * screen posted the whole table back on every keystroke and built its
+     * rows as HTML strings in this method, which meant the markup lived
+     * here and could not be read next to the page it belonged to. The
+     * filters below are the same ones it offered; they now survive a
+     * reload, because they are in the URL.
+     */
+    public function products(Request $Request)
+    {
+        Session::put('active', 'products');
 
-            foreach($querys as $product){ 
-                $checked='';
-                if($product['status']==1){
-                    $checked='on';
-                }else{
-                    $checked='off';
-                }
-                $qc_btn = 'green';
-                if($product['is_trader_product'] ==0){
-                    if(empty($product['technical_literature']) || empty($product['msds']) || empty($product['pro_checklist'])){
-                        $qc_btn = 'red';
-                    }
-                }else{
-                    if(empty($product['pro_checklist'])){
-                        $qc_btn = 'red';
-                    }
-                }
+        $data = $Request->all();
 
-                $costing_btn = 'green';
-                if($product['is_trader_product'] ==0){
-                    if(/*empty($product['formulation_cost']) ||*/ empty($product['packing_cost']) || empty($product['moq']) || empty($product['weightages']) ||  empty($product['pricings'])){
-                        $costing_btn = 'red';
-                    }
-                }else{
-                    if(/*empty($product['formulation_cost']) ||*/ empty($product['packing_cost']) || empty($product['dealer_price']) || $product['moq'] =="" ){
-                        $costing_btn = 'red';
-                    }
-                }
-                $basic_btn = 'green';
-                if($product['status'] == 0){
-                    $costing_btn = "grey";
-                    $qc_btn = "grey";
-                    $basic_btn = "grey";
-                }
-                $actionValues = '<a title="Edit Product" class="btn btn-xs '.$basic_btn.' margin-top-10" href="'.url('/admin/add-edit-product/'.$product['id']).'">Basic</a>';
+        $query = Product::with(['latest_pro_pricing', 'pro_checklist', 'weightages', 'pricings']);
 
-                if(($product['product_status_type'] ?? null) !== 'sampling'){
-                    $actionValues .= '<a title="Product QC" class="btn btn-xs '.$qc_btn.' margin-top-10" href="'.url('/admin/product-qc/'.$product['id']).'">QC</a>';
+        // One box for either, because nobody knows which one they have.
+        if (!empty($data['search'])) {
+            $term = trim($data['search']);
 
-                    $actionValues .= '<a title="Product Costing" class="btn btn-xs '.$costing_btn.' margin-top-10" href="'.url('/admin/product-costing/'.$product['id']).'">Costing</a>';
-                }
-                
-                $num = ++$i;
-                $product_types = product_types();
-                $pro_type = $product_types[$product['is_trader_product']];
-                $dealer_markup = "";$market_price="";$dealer_price = "";
-                if($product['is_trader_product'] == 0 ){
-                    if(isset($product['latest_pro_pricing']['dealer_price']) && $product['latest_pro_pricing']['dealer_price'] >0){
-                        //for greenwave textile products
-                        /*$dealer_markup = $product['latest_pro_pricing']['dealer_markup']."%";*/
-                        $dealer_price = "Rs. ".$product['latest_pro_pricing']['dealer_price'];
-                    }else{
-                        if($product['status'] == 1){
-                            $dealer_price = "<strong style='color:red;'>Pending</strong>";
-                        }else{
-                            $dealer_price = "<strong style='color:gray;'>Pending</strong>";
-                        }
-                    }
-
-                    if(isset($product['latest_pro_pricing']['market_price']) && $product['latest_pro_pricing']['market_price'] >0){
-                        $market_price = "Rs. ".$product['latest_pro_pricing']['market_price'];
-
-                    }else{
-                        if($product['status'] == 1){
-                            $market_price = "<strong style='color:red;'>Pending</strong>";
-                        }else{
-                            $market_price = "<strong style='color:gray;'>Pending</strong>";
-                        }
-                    }   
-                }else{
-                    $market_price = "<strong style='color:green;'>N.A.</strong>";
-                    if(isset($product['dealer_price']) && $product['dealer_price'] >0){
-                        //for greenwave textile products
-                        /*$dealer_markup = $product['latest_pro_pricing']['dealer_markup']."%";*/
-                        $dealer_price = "Rs. ".$product['dealer_price'];
-                    }else{
-                        if($product['status'] == 1){
-                            $dealer_price = "<strong style='color:red;'>Pending</strong>";
-                        }else{
-                            $dealer_price = "<strong style='color:gray;'>Pending</strong>";
-                        }
-                    }
-                }
-
-                // Add this before the version entry in records["data"][]
-                $not_available_checkbox = '<div style="text-align:center;">
-                    <input type="checkbox" 
-                           class="not_available_toggle" 
-                           data-id="'.$product['id'].'" 
-                           '.($product['not_available'] == 1 ? 'checked' : '').'
-                           '.($product['discontinued'] == 1 ? 'disabled' : '').'
-                    >
-                </div>';
-
-                $discontinued_checkbox = '<div style="text-align:center;">
-                    <input type="checkbox" 
-                           class="discontinued_toggle" 
-                           data-id="'.$product['id'].'" 
-                           '.($product['discontinued'] == 1 ? 'checked' : '').'
-                           '.($product['not_available'] == 1 ? 'disabled' : '').'
-                    >
-                </div>';
-
-                $records["data"][] = array(      
-                    '<div style="text-align:center;">'.$num.'</div>',
-                    $pro_type,
-                    $product['product_name']
-                    . '<br><small>Order Size id: ' . $product['packing_size_id'] . '</small>',
-                    $not_available_checkbox,   // <--- NEW column here
-                     $discontinued_checkbox,   // <--- NEW column
-                    (!empty($product['version']) ?  $product['version'] : ''),
-                    '<div style="text-align:right;">'.$dealer_price.'</div>',
-                    /*'<div style="text-align:right;">'.$market_price.'</div>',*/
-                    '<div  id="'.$product['id'].'" rel="products" class="bootstrap-switch  bootstrap-switch-'.$checked.'  bootstrap-switch-wrapper bootstrap-switch-animate toogle_switch">
-                    <div class="bootstrap-switch-container" ><span class="bootstrap-switch-handle-on bootstrap-switch-primary">&nbsp;Active&nbsp;&nbsp;</span><label class="bootstrap-switch-label">&nbsp;</label><span class="bootstrap-switch-handle-off bootstrap-switch-default">&nbsp;Inactive&nbsp;</span></div></div>',   
-                    $actionValues
-                );
-            }
-            $records["draw"] = $sEcho;
-            $records["recordsTotal"] = $iTotalRecords;
-            $records["recordsFiltered"] = $iTotalRecords;
-            return response()->json($records);
+            $query = $query->where(function ($q) use ($term) {
+                $q->where('product_name', 'like', '%' . $term . '%')
+                  ->orWhere('product_code', 'like', '%' . $term . '%')
+                  ->orWhere('hsn_code', 'like', '%' . $term . '%');
+            });
         }
+
+        if (isset($data['product_type']) && $data['product_type'] !== '') {
+            $query = $query->where('is_trader_product', (int) $data['product_type']);
+        }
+
+        if (isset($data['status']) && $data['status'] !== '') {
+            $query = $query->where('status', (int) $data['status']);
+        }
+
+        /*
+         | Availability is one question with three answers, not two
+         | checkboxes: a product is on sale, out of stock for now, or gone
+         | for good. The two columns behind it are mutually exclusive —
+         | the screen disables one when the other is ticked — so they read
+         | better as a single choice.
+         */
+        if (!empty($data['availability'])) {
+            if ($data['availability'] === 'available') {
+                $query = $query->where('not_available', 0)->where('discontinued', 0);
+            } elseif ($data['availability'] === 'not_available') {
+                $query = $query->where('not_available', 1);
+            } elseif ($data['availability'] === 'discontinued') {
+                $query = $query->where('discontinued', 1);
+            }
+        }
+
+        // What still has to be filled in before a product can be sold.
+        if (!empty($data['incomplete'])) {
+            $query = $query->where('status', 1);
+        }
+
+        $products = $query->orderBy('products.id', 'DESC')->paginate(50);
+
+        if (!empty($data['incomplete'])) {
+            $products = $this->onlyIncomplete($products);
+        }
+
+        $filtered = (bool) array_filter(array_only($data, [
+            'search', 'product_type', 'status', 'availability', 'incomplete',
+        ]), function ($v) {
+            return $v !== '' && $v !== null;
+        });
+
         $title = "Products";
-        return View::make('admin.products.products')->with(compact('title'));
+
+        return View::make('admin.products.products')
+            ->with(compact('title', 'products', 'data', 'filtered'));
+    }
+
+    /**
+     * Whether a product's QC paperwork is complete.
+     *
+     * A traded product has no technical literature or MSDS of its own —
+     * it is somebody else's product — so only the checklist is asked of
+     * it. Returns the state the pill on the list is drawn in.
+     *
+     * @param  \App\Product $product
+     * @return string  green|red|grey
+     */
+    public static function qcState($product)
+    {
+        if (!$product->status) {
+            return 'grey';
+        }
+
+        if (!$product->is_trader_product
+            && (empty($product->technical_literature) || empty($product->msds))) {
+            return 'red';
+        }
+
+        // count(), not empty(): pro_checklist is a hasMany, and an empty
+        // Eloquent collection is still an object, so empty() never sees
+        // it as empty. The old screen got away with empty() only because
+        // it had cast every row through json_decode into plain arrays.
+        return count($product->pro_checklist) === 0 ? 'red' : 'green';
+    }
+
+    /**
+     * Whether a product can be priced.
+     *
+     * Our own products are costed from weightages and a pricing history;
+     * a traded one is bought at a price and sold at one, so it needs the
+     * dealer price instead.
+     *
+     * @param  \App\Product $product
+     * @return string  green|red|grey
+     */
+    public static function costingState($product)
+    {
+        if (!$product->status) {
+            return 'grey';
+        }
+
+        if (empty($product->packing_cost) || $product->moq === '' || $product->moq === null) {
+            return 'red';
+        }
+
+        if ($product->is_trader_product) {
+            return empty($product->dealer_price) ? 'red' : 'green';
+        }
+
+        return (empty($product->weightages) || count($product->weightages) === 0
+                || empty($product->pricings) || count($product->pricings) === 0)
+            ? 'red' : 'green';
+    }
+
+    /**
+     * The dealer price to show, or null when there is not one yet.
+     *
+     * Our own products carry theirs on the latest pricing row; a traded
+     * one carries it on the product itself.
+     *
+     * @param  \App\Product $product
+     * @return float|null
+     */
+    public static function dealerPrice($product)
+    {
+        $price = $product->is_trader_product
+            ? $product->dealer_price
+            : (isset($product->latest_pro_pricing->dealer_price)
+                ? $product->latest_pro_pricing->dealer_price : null);
+
+        return $price > 0 ? (float) $price : null;
+    }
+
+    /**
+     * The page, with the products that are ready to sell taken out.
+     *
+     * Completeness is not a column, so it cannot be a where clause; it is
+     * worked out per row from four relations. Filtering the page rather
+     * than the query means the count can read low on a page — said on the
+     * screen rather than hidden, because a silent miscount is worse than
+     * an explained one.
+     *
+     * @param  \Illuminate\Pagination\LengthAwarePaginator $products
+     * @return \Illuminate\Pagination\LengthAwarePaginator
+     */
+    private function onlyIncomplete($products)
+    {
+        $kept = $products->getCollection()->filter(function ($product) {
+            return self::qcState($product) === 'red'
+                || self::costingState($product) === 'red'
+                || self::dealerPrice($product) === null;
+        })->values();
+
+        return $products->setCollection($kept);
     }
 
     public function toggleNotAvailable(Request $request)

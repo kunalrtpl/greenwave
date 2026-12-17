@@ -23,7 +23,18 @@ class PackingSizeInventory extends Model
 		$createPmInv->remarks         = $data['remarks'];
 		$createPmInv->added_by        = Auth::user()->id;
 		$createPmInv->save();
-		DB::table('packing_types')->where('id',$data['packing_type_id'])->increment('stock',$data['stock']);
+
+		/*
+		 | The balance moves through App\Services\PackingStockService rather
+		 | than with a bare increment, so a ledger line is always written
+		 | beside it and packing_types.stock can be explained line by line.
+		 */
+		\App\Services\PackingStockService::credit($data['packing_type_id'], $data['stock'], [
+			'source'    => \App\Services\PackingStockService::SOURCE_PACKING_RECEIPT,
+			'reference' => $createPmInv,
+			'notes'     => isset($data['remarks']) ? $data['remarks'] : null,
+		]);
+
 		return 'ok';
     }
 }

@@ -95,7 +95,7 @@ class AdminPendingOrdersReportController extends Controller
             'filter_customer_ids' => 'nullable|array',
         ]);
 
-        ini_set('memory_limit', '256M');
+        $this->needMemory(256);
 
         $ctx        = ReportContext::forAdmin($request->all());
         $reportData = $this->reportService->generate($ctx);

@@ -1,0 +1,307 @@
+/* ===========================================================================
+   The admin, in the sdx palette.
+
+   The report screens were rebuilt on a green palette and the desk liked it
+   enough to ask for the menu beside them; what was there came from the
+   admin template and is blue (#5b9bd1), which now reads as a different
+   product sitting next to the one they use.
+
+   An override file rather than an edit to layout.css: that file is vendor
+   and is replaced wholesale when the template is updated. Everything here
+   is scoped to the sidebar and the one top-bar link that shared the blue,
+   so no page's own styles are touched.
+
+   Loaded last, after admin.css, so a plain selector is enough to win —
+   !important appears three times and nowhere else: light.css writes the
+   active item's left rule and the open child's background with it, and
+   no amount of specificity reaches past that. Everywhere else plain
+   selectors do the work, because a file of !important is a file nobody
+   can override in turn.
+   =========================================================================== */
+
+/* Every rule below is written as `.page-sidebar-wrapper .page-sidebar .page-sidebar-menu ...`
+   rather than `.page-sidebar-menu ...`, because that is how light.css
+   qualifies its own: one class short and these would lose the cascade
+   while still appearing, correctly, in the stylesheet. */
+
+:root {
+    --sb-ink:    #14241c;   /* a menu item being read        */
+    --sb-ink2:   #3a4a42;   /* the rest of them              */
+    --sb-muted:  #8b9a92;   /* icons, until they matter      */
+    --sb-g:      #1f7a44;   /* the one you are on            */
+    --sb-gd:     #155e34;
+    --sb-gsoft:  #e8f3ec;
+    --sb-gsoft2: #f1f8f3;
+    --sb-line:   #e6ebe8;
+}
+
+/* ── The panel ───────────────────────────────────────────────────────── */
+
+.page-sidebar,
+.page-sidebar-wrapper {
+    background: #fff;
+}
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li {
+    border-bottom: 1px solid #f3f6f4;
+}
+
+/* ── A section, closed ───────────────────────────────────────────────── */
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li > a {
+    color: var(--sb-ink2);
+    font-size: 13.5px;
+    font-weight: 500;
+    border-left: 3px solid transparent;
+    transition: background-color .14s, color .14s, border-color .14s;
+}
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li > a > i {
+    color: var(--sb-muted);
+    transition: color .14s;
+}
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li > a:hover,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li:hover > a {
+    background: var(--sb-gsoft2);
+    color: var(--sb-ink);
+}
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li > a:hover > i,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li:hover > a > i {
+    color: var(--sb-g);
+}
+
+/* ── The section you are in ──────────────────────────────────────────── */
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.active > a,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.open > a,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.active:hover > a,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.open:hover > a {
+    background: var(--sb-gsoft);
+    color: var(--sb-gd);
+    font-weight: 600;
+    /* The rule down the left is what says "you are here" at a glance,
+       without the eye having to tell two greens apart. */
+    /* !important because light.css writes this one as
+       `border-left: 3px solid #5C9ACF !important` — specificity cannot
+       reach past that, and it is the only way the blue comes off. */
+    border-left-color: var(--sb-g) !important;
+}
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.active > a > i,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.open > a > i {
+    color: var(--sb-g);
+}
+
+/* The template draws the active row's pointer in its own colour. */
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.active > a:after,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.active > a:before {
+    border-right-color: var(--sb-gsoft);
+}
+
+/* ── Inside a section ────────────────────────────────────────────────── */
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu .sub-menu {
+    background: #fbfdfc;
+}
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu .sub-menu > li > a,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu .sub-menu li > a {
+    color: var(--sb-ink2);
+    font-size: 13px;
+    border-left: 3px solid transparent;
+    transition: background-color .14s, color .14s, border-color .14s;
+}
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu .sub-menu > li > a:hover,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu .sub-menu li > a:hover {
+    background: var(--sb-gsoft2) !important;
+    color: var(--sb-gd);
+}
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu .sub-menu > li.active > a,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu .sub-menu li.active > a,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu .sub-menu > li.active > a:hover {
+    /* Also !important in light.css, and for the same reason. */
+    background: var(--sb-gsoft) !important;
+    color: var(--sb-gd);
+    font-weight: 600;
+    border-left-color: var(--sb-g);
+}
+
+/* ── The chevron ─────────────────────────────────────────────────────── */
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu li > a > .arrow:before,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu li > a > .arrow.open:before {
+    color: var(--sb-muted);
+}
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.active > a > .arrow:before,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.open > a > .arrow:before,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.active > a > .arrow.open:before,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu > li.open > a > .arrow.open:before {
+    color: var(--sb-g);
+}
+
+/* ── Counts ──────────────────────────────────────────────────────────── */
+
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu li > a > .badge,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu .badge-info,
+.page-sidebar-wrapper .page-sidebar .page-sidebar-menu .badge-pill {
+    background: var(--sb-g);
+    color: #fff;
+    font-weight: 600;
+}
+
+/* ── The one top-bar link that shared the blue ───────────────────────── */
+
+.page-header .top-menu .dropdown-user > a .username,
+.page-header .top-menu a.dropdown-toggle .username {
+    color: var(--sb-gd);
+}
+
+
+/* ===========================================================================
+   Inner pages.
+
+   The screens rebuilt on the sdx palette carry their own styles; these are
+   the ones still wearing the template's, where the blue shows most: the
+   page heading and its trail, links, the primary button, the portlet bar
+   and the on/off switches.
+
+   Scoped to .page-content so nothing here reaches the sidebar or the
+   top bar, and :not(.btn) so a link that is really a button keeps its
+   own colours.
+   =========================================================================== */
+
+/* ── Heading and trail ───────────────────────────────────────────────── */
+
+.page-content .page-title,
+.page-content > h1,
+.page-content h3.page-title {
+    color: var(--sb-ink);
+    font-weight: 600;
+}
+
+.page-content .page-breadcrumb > li,
+.page-content .page-breadcrumb > li + li:before {
+    color: var(--sb-muted);
+}
+
+.page-content .page-breadcrumb > li > a {
+    color: var(--sb-g);
+}
+
+.page-content .page-breadcrumb > li > a:hover {
+    color: var(--sb-gd);
+    text-decoration: underline;
+}
+
+/* ── Links ───────────────────────────────────────────────────────────── */
+
+.page-content a:not(.btn):not(.sdx-btn) {
+    color: var(--sb-g);
+}
+
+.page-content a:not(.btn):not(.sdx-btn):hover,
+.page-content a:not(.btn):not(.sdx-btn):focus {
+    color: var(--sb-gd);
+}
+
+/* ── The primary button ──────────────────────────────────────────────── */
+
+.page-content .btn-primary,
+.page-content a.btn-primary {
+    background-color: var(--sb-g);
+    border-color: var(--sb-g);
+    color: #fff;
+}
+
+.page-content .btn-primary:hover,
+.page-content .btn-primary:focus,
+.page-content .btn-primary:active,
+.page-content .btn-primary.active,
+.page-content .open > .dropdown-toggle.btn-primary {
+    background-color: var(--sb-gd);
+    border-color: var(--sb-gd);
+    color: #fff;
+}
+
+/* btn-info reads as "the other blue one"; given its own green so the two
+   stay distinguishable without either being blue. */
+.page-content .btn-info {
+    background-color: #3f9b63;
+    border-color: #3f9b63;
+    color: #fff;
+}
+
+.page-content .btn-info:hover,
+.page-content .btn-info:focus,
+.page-content .btn-info:active {
+    background-color: var(--sb-g);
+    border-color: var(--sb-g);
+    color: #fff;
+}
+
+/* ── The portlet bar ─────────────────────────────────────────────────── */
+
+.page-content .portlet.blue-hoki > .portlet-title,
+.page-content .portlet > .portlet-title.blue-hoki,
+.page-content .portlet.blue > .portlet-title {
+    background-color: var(--sb-gd);
+    border-color: var(--sb-gd);
+}
+
+.page-content .portlet.blue-hoki,
+.page-content .portlet.blue {
+    border-color: var(--sb-gd);
+}
+
+/* ── On / off switches ───────────────────────────────────────────────── */
+
+.page-content .bootstrap-switch .bootstrap-switch-handle-on.bootstrap-switch-primary,
+.page-content .bootstrap-switch .bootstrap-switch-handle-off.bootstrap-switch-primary,
+.page-content .bootstrap-switch .bootstrap-switch-handle-on.bootstrap-switch-info,
+.page-content .bootstrap-switch .bootstrap-switch-handle-off.bootstrap-switch-info {
+    background: var(--sb-g);
+    color: #fff;
+}
+
+.page-content .bootstrap-switch.bootstrap-switch-focused {
+    border-color: #bcd9c7;
+    box-shadow: 0 0 0 2px var(--sb-gsoft);
+}
+
+/* ── Paging, tabs, and a field being typed in ────────────────────────── */
+
+.page-content .pagination > .active > a,
+.page-content .pagination > .active > a:hover,
+.page-content .pagination > .active > span {
+    background-color: var(--sb-g);
+    border-color: var(--sb-g);
+    color: #fff;
+}
+
+.page-content .pagination > li > a {
+    color: var(--sb-g);
+}
+
+.page-content .nav-tabs > li.active > a,
+.page-content .nav-tabs > li.active > a:hover,
+.page-content .nav-tabs > li.active > a:focus {
+    color: var(--sb-gd);
+    border-top-color: var(--sb-g);
+}
+
+.page-content .form-control:focus {
+    border-color: #a9cdb8;
+    box-shadow: 0 0 0 2px var(--sb-gsoft);
+}
+
+/* ── Counts on an inner page ─────────────────────────────────────────── */
+
+.page-content .badge-info,
+.page-content .label-info {
+    background-color: var(--sb-g);
+}

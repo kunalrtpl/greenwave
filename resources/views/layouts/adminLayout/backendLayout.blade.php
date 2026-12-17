@@ -30,6 +30,10 @@
 		<link rel="stylesheet" href="{{ URL::asset('css/backend_css/datepicker.min.css') }}" />
 		<link rel="stylesheet" href="{{ asset('css/backend_css/select2.min.css')}}" />
 		<link rel="stylesheet" href="{{ URL::asset('css/backend_css/admin.css') }}" />
+		{{-- Last, so it overrides the template's blue. Kept out of
+		     layout.css and light.css because those are vendor files and
+		     are replaced wholesale when the template is updated. --}}
+		<link rel="stylesheet" href="{{ URL::asset('css/backend_css/greenwave-theme.css') }}" />
 		<!-- styles ends here -->
 		<script src="{!! asset('js/backend_js/jquery.min.js') !!}" type="text/javascript"></script>
 		<script src="{!! asset('js/backend_js/bootstrap.min.js') !!}" type="text/javascript"></script>

@@ -119,6 +119,24 @@
 #PoDispatchModal .issue-table tr:last-child td{border-bottom:none}
 #PoDispatchModal .issue-table .sdx-in{height:34px;font-size:13px;padding:0 9px}
 #PoDispatchModal .issue-left{font-size:10.5px;color:#7b8a82;margin-top:4px}
+
+/* ── What the batch is packed in ──
+   Shown only when the batch has it. Sits under "Left in batch" as a quiet
+   strip, not a field: it is something to glance at while deciding a
+   quantity, not something to fill in. */
+#PoDispatchModal .issue-packing:empty{display:none}
+#PoDispatchModal .issue-packing{display:flex;flex-wrap:wrap;align-items:center;gap:6px;
+   margin-top:6px;padding:6px 9px;border:1px solid #e6ebe8;border-left:3px solid #9ecdb2;
+   border-radius:6px;background:#f7faf8}
+#PoDispatchModal .issue-packing .pk-k{font-size:8.5px;font-weight:700;letter-spacing:.7px;
+   text-transform:uppercase;color:#7b8a82}
+#PoDispatchModal .issue-packing .pk-t{font-size:11.5px;font-weight:700;color:#14241c}
+#PoDispatchModal .issue-packing .pk-l{font-size:10.5px;color:#55636d}
+#PoDispatchModal .issue-packing .pk-n{font-size:10px;font-weight:700;letter-spacing:.3px;
+   padding:2px 7px;border-radius:4px;background:#e8f3ec;color:#155e34;border:1px solid #cfe6d8}
+/* A quantity that does not come out in whole packs means opening one —
+   worth flagging at the hatch rather than discovering on the floor. */
+#PoDispatchModal .issue-packing .pk-n.part{background:#fdf4e3;color:#8a6d1f;border-color:#ead9b0}
 #PoDispatchModal .row-err{font-size:11.5px;color:#d14343;margin-top:4px;display:none}
 #PoDispatchModal .issue-drop{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
    border-radius:7px;background:#fdeceb;color:#d14343;border:1px solid #f3c9c6;text-decoration:none;font-size:12px}
@@ -362,6 +380,17 @@ function poEsc(v){
     return $('<div>').text(v === null || v === undefined ? '' : v).html();
 }
 
+/**
+ * The same, for a value going inside a double-quoted attribute.
+ *
+ * poEsc() leaves quotes alone — harmless in element text, but a JSON
+ * payload written into an attribute with it would end the attribute at its
+ * first quote and spill the rest into the tag.
+ */
+function poAttr(v){
+    return poEsc(v).replace(/"/g, '&quot;');
+}
+
 /** Which batches are already spoken for, by the row that picked each. */
 function poTaken(){
     var taken = {};
@@ -397,13 +426,60 @@ function poBatchOptions(mine, taken){
 
         shown++;
         html += '<option value="' + poEsc(b.ref) + '" data-batch="' + poEsc(b.batch_no) + '"'
-             +  ' data-left="' + b.remaining_qty + '"' + (b.ref === mine ? ' selected' : '') + '>'
+             +  ' data-left="' + b.remaining_qty + '"'
+             /* Batches received before packing was recorded carry nothing
+                here, and the row draws no packing block for them. */
+             +  (b.packing ? ' data-packing="' + poAttr(JSON.stringify(b.packing)) + '"' : '')
+             +  (b.ref === mine ? ' selected' : '') + '>'
              +  poEsc(b.label) + '</option>';
     });
 
     if (!shown) { return '<option value="">Every batch is already on this issue</option>'; }
 
     return html;
+}
+
+/**
+ * The packing block under a chosen batch.
+ *
+ * Add Incoming Material began recording packing partway through, so a
+ * batch received before that has nothing to show. Those draw no block at
+ * all rather than a row of dashes — an empty field reads as missing data
+ * on this batch, when in fact it was never captured for any batch of that
+ * vintage.
+ *
+ * When the pack size is known the qty being issued is also put in packs,
+ * because that is the question at the hatch: how many bags am I pulling,
+ * and does the figure come out whole.
+ */
+function poPaintPacking($pack, raw, qty){
+    if (!raw) { $pack.empty(); return; }
+
+    var p;
+
+    try { p = JSON.parse(raw); } catch (e) { $pack.empty(); return; }
+
+    if (!p) { $pack.empty(); return; }
+
+    var html = '<span class="pk-k">Packing</span>';
+
+    if (p.type) { html += '<span class="pk-t">' + poEsc(p.type) + '</span>'; }
+    if (p.label) { html += '<span class="pk-l">' + poEsc(p.label) + '</span>'; }
+
+    qty = parseFloat(qty || 0);
+
+    if (p.pack_size > 0 && qty > 0) {
+        var packs = qty / p.pack_size;
+        var whole = Math.abs(packs - Math.round(packs)) < 0.001;
+
+        html += '<span class="pk-n' + (whole ? '' : ' part') + '">'
+             +    (whole ? Math.round(packs) : packs.toFixed(2))
+             +    ' pack' + (whole && Math.round(packs) === 1 ? '' : 's')
+             +    (whole ? '' : ' — not a whole pack')
+             +  '</span>';
+    }
+
+    $pack.html(html);
 }
 
 /**
@@ -434,6 +510,7 @@ function poAddRow(){
       +   '<td>'
       +     '<select class="sdx-in issue-batch">' + poBatchOptions(null, poTaken()) + '</select>'
       +     '<div class="issue-left"></div>'
+      +     '<div class="issue-packing"></div>'
       +     '<div class="row-err"></div>'
       +   '</td>'
       +   '<td><input type="number" class="sdx-in issue-qty" min="1" step="1" placeholder="0"></td>'
@@ -472,6 +549,7 @@ function poRecheck(){
         var $opt  = $sel.find('option:selected');
         var $qty  = $row.find('.issue-qty');
         var $left = $row.find('.issue-left');
+        var $pack = $row.find('.issue-packing');
         var $err  = $row.find('.row-err');
         var ref   = $sel.val();
         var left  = ref ? parseFloat($opt.data('left')) : NaN;
@@ -483,8 +561,11 @@ function poRecheck(){
 
         if (!ref || isNaN(left)) {
             $left.text('');
+            $pack.empty();
             return;
         }
+
+        poPaintPacking($pack, $opt.attr('data-packing'), $qty.val());
 
         $left.text('Left in batch: ' + left + ' Kg'
             + (asked > parseFloat($qty.val() || 0) ? ' · ' + asked + ' Kg asked of it on this issue' : ''));

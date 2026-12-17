@@ -3,9 +3,10 @@
 namespace App\Services;
 
 use App\Label;
-use App\PackingType;
+use App\PackingStockLedger;
 use App\ProductInventory;
 use App\ProductStockLedger;
+use App\Services\PackingStockService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -212,13 +213,11 @@ class BatchEntryService
                     ->decrement('current_stock', (float) $locked->stock);
             }
 
-            // Packing and labels the entry consumed. Zero today, because that
-            // section of the form is commented out — handled anyway so the
-            // delete stays correct the day it comes back.
-            if ($locked->packing_type_id && $locked->packs_consumed > 0) {
-                PackingType::where('id', $locked->packing_type_id)->increment('stock', $locked->packs_consumed);
-            }
+            // The packs this entry took out of stores go back.
+            $this->returnPacking($locked);
 
+            // Labels have no ledger of their own, so the column is the
+            // whole record and bumping it is the whole return.
             if ($locked->label_id && $locked->labels_consumed > 0) {
                 Label::where('id', $locked->label_id)->increment('stock', $locked->labels_consumed);
             }
@@ -276,6 +275,83 @@ class BatchEntryService
             'reference_id'   => $batch->id,
             'reason'         => 'Entry deleted',
             'allow_negative' => true,
+        ]);
+    }
+
+    /**
+     * Puts the packs this entry consumed back into packing stock.
+     *
+     * Receiving the batch debited the packing type through
+     * App\Services\PackingStockService, which writes a ledger line and
+     * moves packing_types.stock together. Deleting it has to go back the
+     * same way.
+     *
+     * Bumping the column on its own would land the right number in stores
+     * and leave the ledger a line short, so Packing Stock Adjustment would
+     * show a history ending at a balance the column no longer agrees with
+     * — and its sheet would report itself off by exactly these packs. The
+     * figure and the story it is told by have to move together.
+     *
+     * The original debit is reversed rather than a fresh credit written,
+     * so the history reads as a movement and its reversal. An entry made
+     * before the packing ledger existed has no line to reverse; its packs
+     * still go back, as a credit of their own.
+     */
+    private function returnPacking(ProductInventory $batch)
+    {
+        /*
+         | Nothing came out of stores for this entry, so nothing goes back.
+         |
+         | Checked before the columns rather than after: an entry made
+         | against the supplier's own packing can still carry a type and a
+         | pack count for the record, and crediting stores for packing it
+         | never gave out would invent stock.
+         */
+        if (!$batch->packing_consumption) {
+            return;
+        }
+
+        if (!$batch->packing_type_id || $batch->packs_consumed <= 0) {
+            return;
+        }
+
+        $debit = PackingStockLedger::where('packing_type_id', $batch->packing_type_id)
+            ->where('source', PackingStockService::SOURCE_FINISHED_PRODUCT)
+            ->where('reference_id', $batch->id)
+            ->where('entry_type', PackingStockLedger::ENTRY_DEBIT)
+            ->orderBy('id', 'DESC')
+            ->first();
+
+        if ($debit) {
+            // Already given back — a delete that got as far as this and
+            // was retried must not hand the packs over twice.
+            $already = PackingStockLedger::where('packing_type_id', $batch->packing_type_id)
+                ->where('reference_id', $batch->id)
+                ->where('entry_type', PackingStockLedger::ENTRY_CREDIT)
+                ->exists();
+
+            if ($already) {
+                return;
+            }
+
+            // reverse() copies the original line's label, which on the
+            // way back would read "Used on a finished product entry"
+            // against packs coming in. Said properly here so the stored
+            // row is right, not only what the screens make of it.
+            PackingStockService::reverse($debit, [
+                'source_label' => 'Finished Product Entry Deleted',
+                'reason'       => 'Finished product entry deleted',
+            ]);
+
+            return;
+        }
+
+        PackingStockService::credit($batch->packing_type_id, $batch->packs_consumed, [
+            'source'       => PackingStockService::SOURCE_FINISHED_PRODUCT,
+            'reference_id' => $batch->id,
+            'reference_no' => $batch->supplier_batch_no,
+            'reason'       => 'Finished product entry deleted',
+            'notes'        => 'Entry predates the packing ledger',
         ]);
     }
 }

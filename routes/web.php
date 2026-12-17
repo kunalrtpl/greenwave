@@ -326,7 +326,10 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		Route::match(['get', 'post'], '/inventory/material-tracking', 'InventoryController@rawMaterialTracking');
 		Route::match(['get', 'post'], '/inventory/rm-pdf/{id}/{type}', 'InventoryController@downloadRMpdf');
 
-		Route::match(['get', 'post'], '/inventory/pm', 'InventoryController@packingMaterials');
+		Route::match(['get', 'post'], '/incoming-entries/packing-material', 'InventoryController@packingMaterials');
+		// Only while nothing has gone out of the type since it arrived —
+		// App\Services\PackingReceiptService decides, under a lock.
+		Route::post('/incoming-entries/packing-material/delete/{id}', 'InventoryController@deletePackingReceipt');
 		Route::match(['get', 'post'], '/inventory/rm-samples/{id}', 'InventoryController@rmSamples');
 		Route::match(['get', 'post'], '/inventory/rm-packing-labels/{id}', 'InventoryController@rmPackingLabel');
 
@@ -350,6 +353,8 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		//Orders Route
 		Route::match(['get', 'post'], '/customer-orders', 'OrdersController@customerOrders');
 		Route::match(['get', 'post'], '/dealer-orders', 'OrdersController@dealerOrders');
+		// The Sale Invoice details popup on a completed order's product line.
+		Route::get('/dealer-orders/invoices/{orderItemId}', 'OrdersController@dealerOrderInvoices');
 		Route::match(['get', 'post'], '/po-dispatch-planning', 'OrdersController@POdispatchPlanning');
 		Route::match(['get', 'post'], '/get-product-batches', 'OrdersController@getProductBatches');
 		Route::match(['get', 'post'], '/update-product-dispatch-qty', 'OrdersController@UpdateProductDispatchQty');
@@ -408,7 +413,7 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		Route::match(['get', 'post'], '/entry/rm', 'IncomingentryController@rawMaterialsEntry');
 		Route::match(['get', 'post'], 'delete-rm-entry/{id}', 'IncomingentryController@deleteRmEntry');
 		Route::match(['get', 'post'], '/entry/srm', 'IncomingentryController@srmProductsEntry');
-		Route::match(['get', 'post'], '/entry/rfdm', 'IncomingentryController@rfdmProductsEntry');
+		Route::match(['get', 'post'], '/incoming-entries/finished-products', 'IncomingentryController@rfdmProductsEntry');
 
 		/*
 		 | Stock Adjustment — stores writing a batch down. The view route is
@@ -416,12 +421,25 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		 | registers in `modules`, so the sidebar and the role screen both
 		 | find it.
 		 */
-		Route::get('/stock-adjustment', 'StockAdjustmentController@index');
-		Route::post('/stock-adjustment', 'StockAdjustmentController@store');
+		Route::get('/stock-adjustment/finished-products', 'StockAdjustmentController@index');
+		Route::post('/stock-adjustment/finished-products', 'StockAdjustmentController@store');
 		Route::get('/stock-adjustment/history', 'StockAdjustmentController@history');
+		// The same ledger the History popup draws, on paper.
+		Route::get('/stock-adjustment/history-pdf', 'StockAdjustmentController@historyPdf');
 		Route::post('/stock-adjustment/undo', 'StockAdjustmentController@undo');
+		// The packing-material tab of the same screen.
+		// The packing tab's own route, so the sidebar can highlight it and the
+		// role screen can grant it on its own. Registered in `modules` by
+		// database/migrations/..._add_packing_stock_adjustment_module.php.
+		Route::get('/stock-adjustment/packing-material', 'StockAdjustmentController@packing');
+		Route::post('/stock-adjustment/packing', 'StockAdjustmentController@storePacking');
+		Route::get('/stock-adjustment/packing-history', 'StockAdjustmentController@packingHistory');
+		Route::get('/stock-adjustment/packing-history-pdf', 'StockAdjustmentController@packingHistoryPdf');
+		Route::post('/stock-adjustment/packing-undo', 'StockAdjustmentController@undoPacking');
 		// Flip one Allowed For flag on an RFD batch, from the entry list.
 		Route::post('/inventory/batch-usage', 'IncomingentryController@updateBatchUsage');
+		// Attach or replace a batch's COA / internal QC report, from the list.
+		Route::post('/inventory/batch-document', 'IncomingentryController@updateBatchDocument');
 		Route::match(['get', 'post'], '/entry/ihp', 'IncomingentryController@ihpProductsEntry');
 		Route::match(['get', 'post'], 'delete-osp-entry/{id}', 'IncomingentryController@deleteOspEntry');
 		Route::match(['get', 'post'], 'entry/labels', 'IncomingentryController@labelsEntry');
@@ -525,6 +543,46 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 
 		Route::get('/attendance-report', 'AttendanceReportController@index')->name('attendance.form');
 		Route::post('/attendance-report/generate', 'AttendanceReportController@generate')->name('attendance.generate');
+
+		/*
+		 | Reports → Movement Analysis. The filters travel in the query string
+		 | so a generated report can be bookmarked and handed straight to the
+		 | PDF route. Registered in `modules` by
+		 | database/migrations/..._add_reports_movement_analysis_module.php.
+		 */
+		/*
+		 | Current Stock Position and Movement Analysis, each asked of
+		 | finished product or of packing material.
+		 |
+		 | The path mirrors the menu — <section>/<material> — so a URL says
+		 | where in the menu it came from, and the two halves of a section
+		 | sit next to each other here as they do on screen.
+		 */
+		Route::get('/current-stock/finished-products', 'CurrentStockController@index');
+		Route::get('/current-stock/finished-products/pdf', 'CurrentStockController@downloadPdf');
+		Route::get('/current-stock/packing-material', 'PackingCurrentStockController@index');
+		Route::get('/current-stock/packing-material/pdf', 'PackingCurrentStockController@downloadPdf');
+
+		Route::get('/movement-analysis/finished-products', 'MovementAnalysisController@index');
+		Route::get('/movement-analysis/finished-products/pdf', 'MovementAnalysisController@downloadPdf');
+		Route::get('/movement-analysis/packing-material', 'PackingMovementAnalysisController@index');
+		Route::get('/movement-analysis/packing-material/pdf', 'PackingMovementAnalysisController@downloadPdf');
+
+		/*
+		 | The addresses these pages used to answer on.
+		 |
+		 | Nothing is deployed, so no outside link points here — but plenty
+		 | inside the app did, and a bookmark or a half-updated link landing
+		 | on a 404 is a worse way to find that out than a redirect.
+		 */
+		Route::redirect('/entry/rfdm', '/admin/incoming-entries/finished-products');
+		Route::redirect('/inventory/pm', '/admin/incoming-entries/packing-material');
+		Route::redirect('/product-current-stock', '/admin/current-stock/finished-products');
+		Route::redirect('/product-current-stock/pdf', '/admin/current-stock/finished-products/pdf');
+		Route::redirect('/movement-analysis', '/admin/movement-analysis/finished-products');
+		Route::redirect('/movement-analysis/pdf', '/admin/movement-analysis/finished-products/pdf');
+		Route::redirect('/stock-adjustment', '/admin/stock-adjustment/finished-products');
+		Route::redirect('/packing-stock-adjustment', '/admin/stock-adjustment/packing-material');
 
 		Route::get('/pending-orders-report', 'AdminPendingOrdersReportController@index')->name('admin.pending-orders-report.index');
 		Route::post('/pending-orders-report/generate', 'AdminPendingOrdersReportController@generate')->name('admin.pending-orders-report.generate');

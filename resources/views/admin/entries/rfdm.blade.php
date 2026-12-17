@@ -42,6 +42,21 @@
 #rfPage .rf-sub{font-size:11px;color:var(--muted);margin-top:2px}
 #rfPage .rf-sub.strong{color:var(--ink2);font-weight:600;font-size:12px;margin:0}
 #rfPage .rf-batch{font-family:var(--mono);font-size:13px;font-weight:600;color:var(--ink)}
+
+/* The packing the batch arrived in, under its number. Quiet: it is
+   context for the row, not one of the figures being checked. */
+#rfPage .rf-pk{margin-top:5px;padding-left:8px;border-left:2px solid var(--line2);
+   display:flex;flex-direction:column;gap:1px;
+   /* Never the reason this column grows: whatever is in here wraps or
+      clips rather than pushing the rest of the sheet sideways. */
+   max-width:100%;min-width:0}
+#rfPage .rf-pk .pk-n{font-size:11px;font-weight:600;color:var(--ink2);
+   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#rfPage .rf-pk .pk-q{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+#rfPage .rf-pk .pk-own{margin-top:2px;align-self:flex-start;font-size:9.5px;
+   font-weight:700;letter-spacing:.3px;text-transform:uppercase;
+   padding:1px 5px;border-radius:4px;
+   background:var(--amberS);color:var(--amber);border:1px solid #ead9b0}
 #rfPage .rf-remark{font-size:12px;color:var(--ink2);line-height:1.4;max-width:240px}
 #rfPage .rf-qty{font-family:var(--mono);font-size:15px;font-weight:700;color:var(--gd);line-height:1.2}
 #rfPage .rf-qty.spent{color:var(--muted)}
@@ -75,17 +90,36 @@
    background:var(--g);border-color:var(--g);color:#fff}
 #rfPage .rf-pager .pagination>.disabled>span{color:#c3ccc7;background:#fafbfa}
 
+/* ── Documents ──
+   Two small chips per batch. Grey and a plus when nothing is attached,
+   green and a filename link once there is, with a pencil to replace it.
+   A row can show one of each, because the two arrive separately. */
+#rfPage .rf-docs{display:flex;gap:6px;flex-wrap:wrap}
+#rfPage .rf-doc{display:inline-flex;align-items:stretch;border-radius:30px;overflow:hidden;
+   border:1.4px solid var(--line);background:#f4f6f5;font-size:11px;font-weight:600}
+#rfPage .rf-doc a{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;
+   color:var(--muted);text-decoration:none;transition:background-color .15s,color .15s}
+#rfPage .rf-doc a:hover{background:#e9eeeb;color:var(--ink2)}
+#rfPage .rf-doc i{font-size:10px}
+#rfPage .rf-doc.on{background:var(--gsoft);border-color:#cfe6d8}
+#rfPage .rf-doc.on a{color:var(--gd)}
+#rfPage .rf-doc.on a:hover{background:#d9ebe0}
+#rfPage .rf-doc .ed{border-left:1px solid #cfe6d8;padding:4px 8px}
+
 /* ── Delete ──
    Live only while nothing has used the batch. When something has, the button
    stays on screen but dead, because an action that silently disappears
    leaves the desk wondering whether it ever existed. Hovering it says why. */
-#rfPage .rf-del{display:inline-flex;align-items:center;justify-content:center;gap:6px;
-   padding:6px 12px;border-radius:7px;background:var(--redS);color:var(--red);border:1px solid #f3c9c6;
-   text-decoration:none;font-size:12.5px;font-weight:600;white-space:nowrap;
+#rfPage .rf-acts{display:flex;align-items:center;justify-content:center;gap:6px}
+#rfPage .rf-ic{display:inline-flex;align-items:center;justify-content:center;
+   width:30px;height:30px;border-radius:7px;text-decoration:none;font-size:13px;
+   border:1px solid var(--line);background:#fff;color:var(--slate);
    transition:background-color .15s,color .15s,border-color .15s}
-#rfPage .rf-del:hover{background:var(--red);color:#fff;border-color:var(--red)}
-#rfPage .rf-del.off{background:#f4f6f5;border-color:var(--line);color:#b6c0ba;cursor:not-allowed}
-#rfPage .rf-del.off:hover{background:#f4f6f5;border-color:var(--line);color:#b6c0ba}
+#rfPage .rf-ic.hist:hover{background:var(--gsoft);color:var(--gd);border-color:#cfe6d8}
+#rfPage .rf-ic.del{background:var(--redS);color:var(--red);border-color:#f3c9c6}
+#rfPage .rf-ic.del:hover{background:var(--red);color:#fff;border-color:var(--red)}
+#rfPage .rf-ic.del.off{background:#f4f6f5;border-color:var(--line);color:#b6c0ba;cursor:not-allowed}
+#rfPage .rf-ic.del.off:hover{background:#f4f6f5;border-color:var(--line);color:#b6c0ba}
 
 /* Parented to <body> and positioned fixed, so it is never clipped by the
    card and never lands relative to a positioned layout wrapper. */
@@ -112,7 +146,7 @@
 
             <div class="sdx-head">
                 <div>
-                    <h1>Ready For Dispatch Material</h1>
+                    <h1>Finished Products <span style="font-weight:500;color:var(--muted)">(Incoming Entries)</span></h1>
                     <div class="sdx-meta">
                         Every RFD batch received into stores. <strong>Allowed For</strong> decides which
                         dropdowns a batch is offered on — click a pill to change it without leaving this list.
@@ -136,7 +170,7 @@
                 <div class="sdx-cb filters">
                     {{-- The filter keeps what was typed into it, so it is always
                          readable what the list on screen is filtered by. --}}
-                    <form method="get" action="{{url('admin/entry/rfdm')}}">
+                    <form method="get" action="{{url('admin/incoming-entries/finished-products')}}">
                         <div class="rf-filters">
                             <div class="sdx-f">
                                 <label for="f-name">Product</label>
@@ -175,7 +209,7 @@
                                 <div class="btns">
                                     <button type="submit" class="sdx-btn g"><i class="fa fa-search"></i> Filter</button>
                                     @if($filtered)
-                                        <a class="sdx-btn ghost" href="{{url('admin/entry/rfdm')}}">Clear</a>
+                                        <a class="sdx-btn ghost" href="{{url('admin/incoming-entries/finished-products')}}">Clear</a>
                                     @endif
                                 </div>
                             </div>
@@ -198,14 +232,19 @@
                     <table class="rf-table">
                         <thead>
                             <tr>
-                                <th width="11%">Received</th>
-                                <th width="20%">Product</th>
+                                {{-- These add up to 100. They used to add up to 119, which a
+                                     browser resolves by handing the slack to whichever column
+                                     has the most in it — so adding anything to a cell shifted
+                                     every other column on the sheet. --}}
+                                <th width="9%">Received</th>
+                                <th width="19%">Product</th>
                                 <th width="13%">Left In Batch</th>
-                                <th width="12%">Batch No.</th>
-                                <th width="17%">Allowed For</th>
-                                <th width="14%">Remarks</th>
-                                <th width="9%">Added By</th>
-                                <th width="8%">Delete</th>
+                                <th width="15%">Batch No.</th>
+                                <th width="14%">Allowed For</th>
+                                <th width="9%">Documents</th>
+                                <th width="8%">Remarks</th>
+                                <th width="8%">Added By</th>
+                                <th width="5%" style="text-align:center">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -216,9 +255,23 @@
                                     $pct      = $received > 0 ? max(0, min(100, round(($left / $received) * 100))) : 0;
                                 ?>
                                 <tr>
+                                    {{--
+                                       The day the material arrived, which is what the list is
+                                       ordered by. The entry date sits under it only when the two
+                                       differ, so a backdated batch does not read as though it was
+                                       received on the day it was typed in.
+                                    --}}
+                                    <?php
+                                        $arrived = $batch->incoming_date ?: $batch->created_at;
+                                        $entered = date('Y-m-d', strtotime($batch->created_at));
+                                    ?>
                                     <td>
-                                        <div class="rf-date">{{date('d M Y', strtotime($batch->created_at))}}</div>
-                                        <div class="rf-sub">{{date('h:i A', strtotime($batch->created_at))}}</div>
+                                        <div class="rf-date">{{date('d M Y', strtotime($arrived))}}</div>
+                                        @if(date('Y-m-d', strtotime($arrived)) !== $entered)
+                                            <div class="rf-sub">entered {{date('j M', strtotime($entered))}}</div>
+                                        @else
+                                            <div class="rf-sub">{{date('h:i A', strtotime($batch->created_at))}}</div>
+                                        @endif
                                     </td>
                                     <td>
                                         <div class="rf-name">{{$batch->product_name}}</div>
@@ -231,7 +284,37 @@
                                         <div class="rf-bar"><i style="width:{{$pct}}%"></i></div>
                                         <div class="rf-sub">of {{\App\ProductInventory::qty($received)}} Kg received</div>
                                     </td>
-                                    <td><span class="rf-batch">{{$batch->supplier_batch_no}}</span></td>
+                                    <td>
+                                        <span class="rf-batch">{{$batch->supplier_batch_no}}</span>
+                                        {{--
+                                           What the material arrived in. Under the batch
+                                           number rather than in a column of its own: the
+                                           sheet already carries ten, and packing is a
+                                           property of the batch rather than a figure to
+                                           be read down the page.
+
+                                           Absent on entries made before the section was
+                                           switched back on, so the block simply does not
+                                           draw for those — an empty line would read as
+                                           "no packing" rather than "not recorded".
+                                        --}}
+                                        @if($batch->packingType)
+                                            <div class="rf-pk" title="{{$batch->packingType->name}}">
+                                                <span class="pk-n">{{$batch->packingType->name}}</span>
+                                                @if($batch->no_of_packs > 0 && $batch->net_fill_size > 0)
+                                                    <span class="pk-q">{{(int) $batch->no_of_packs }} ×
+                                                        {{\App\ProductInventory::qty($batch->net_fill_size)}} Kg</span>
+                                                @endif
+                                                {{-- Said out loud only when it is the unusual case:
+                                                     the packs were not ours to give out, so stores
+                                                     never moved for this batch and never will. --}}
+                                                @if(!$batch->packing_consumption)
+                                                    <span class="pk-own"
+                                                          title="Recorded for the batch only — these packs never came out of packing stores">not ours</span>
+                                                @endif
+                                            </div>
+                                        @endif
+                                    </td>
                                     {{--
                                        Each pill flips one flag on this batch. Deliberately not behind a
                                        confirmation: the flag only decides whether the batch is offered
@@ -256,6 +339,40 @@
                                             @endforeach
                                         </div>
                                     </td>
+                                    {{--
+                                       COA and the internal QC report. Paperwork routinely turns
+                                       up after the material does, so a batch can sit here with
+                                       neither and have them added later; a chip that is already
+                                       filled opens the file, and the pencil beside it replaces it.
+                                    --}}
+                                    <td>
+                                        <div class="rf-docs">
+                                            @foreach(['coa' => 'COA', 'qc_report' => 'QC'] as $field => $short)
+                                                <?php $file = trim((string) $batch->{$field}); ?>
+                                                <span class="rf-doc {{ $file ? 'on' : '' }}">
+                                                    @if($file)
+                                                        <a href="{{ url('InventoryMedias/'.$file) }}" target="_blank"
+                                                           title="Open the {{ $short === 'COA' ? 'COA' : 'QC report' }}">
+                                                            <i class="fa fa-file-text-o"></i> {{$short}}
+                                                        </a>
+                                                        <a href="javascript:;" class="ed RfDoc"
+                                                           data-id="{{$batch->id}}" data-field="{{$field}}"
+                                                           data-short="{{$short}}" data-has="1"
+                                                           data-batch="{{$batch->supplier_batch_no}}"
+                                                           title="Replace it"><i class="fa fa-pencil"></i></a>
+                                                    @else
+                                                        <a href="javascript:;" class="RfDoc"
+                                                           data-id="{{$batch->id}}" data-field="{{$field}}"
+                                                           data-short="{{$short}}" data-has="0"
+                                                           data-batch="{{$batch->supplier_batch_no}}"
+                                                           title="Attach the {{ $short === 'COA' ? 'COA' : 'QC report' }}">
+                                                            <i class="fa fa-plus"></i> {{$short}}
+                                                        </a>
+                                                    @endif
+                                                </span>
+                                            @endforeach
+                                        </div>
+                                    </td>
                                     <td>
                                         @if(trim((string) $batch->remarks) !== '')
                                             <div class="rf-remark">{{$batch->remarks}}</div>
@@ -271,20 +388,43 @@
                                        a lock, so this button is a convenience, not the guard.
                                     --}}
                                     <?php $why = isset($blocked[$batch->id]) ? $blocked[$batch->id] : null; ?>
+                                    {{--
+                                       What can be done to this row, in one column.
+                                       Icons rather than words: two labelled buttons took
+                                       a seventh of the sheet between them to say the same
+                                       thing on every row, and the sheet is read for its
+                                       figures, not for its buttons. Each carries a title,
+                                       so hovering still says what it is.
+                                    --}}
                                     <td>
-                                        @if($why)
-                                            <span class="rf-del off" data-why="{{$why}}">
-                                                <i class="fa fa-lock"></i> Delete
-                                            </span>
-                                        @else
-                                            <a href="javascript:;" class="rf-del RfDelete"
-                                               data-id="{{$batch->id}}"
-                                               data-batch="{{$batch->supplier_batch_no}}"
-                                               data-qty="{{\App\ProductInventory::qty($batch->stock)}}"
-                                               data-product="{{$batch->product_name}}">
-                                                <i class="fa fa-trash"></i> Delete
+                                        <div class="rf-acts">
+                                            {{-- The same ledger Stock Adjustment shows, read-only
+                                                 from here: this screen is where a batch is looked
+                                                 up, so the desk asked to be able to open its
+                                                 history without crossing to another section. --}}
+                                            <a href="javascript:;" class="rf-ic hist SaHistory"
+                                               data-ref="inventory:{{$batch->id}}"
+                                               title="History of batch {{$batch->supplier_batch_no}}">
+                                                <i class="fa fa-history"></i>
                                             </a>
-                                        @endif
+                                            @if($why)
+                                                {{-- Dead rather than gone: an action that quietly
+                                                     disappears leaves the desk wondering whether it
+                                                     was ever there. Hovering says why. --}}
+                                                <span class="rf-ic del off" data-why="{{$why}}">
+                                                    <i class="fa fa-lock"></i>
+                                                </span>
+                                            @else
+                                                <a href="javascript:;" class="rf-ic del RfDelete"
+                                                   data-id="{{$batch->id}}"
+                                                   data-batch="{{$batch->supplier_batch_no}}"
+                                                   data-qty="{{\App\ProductInventory::qty($batch->stock)}}"
+                                                   data-product="{{$batch->product_name}}"
+                                                   title="Delete this batch">
+                                                    <i class="fa fa-trash"></i>
+                                                </a>
+                                            @endif
+                                        </div>
                                     </td>
                                 </tr>
                             @endforeach
@@ -295,7 +435,7 @@
                         <div class="rf-empty">
                             @if($filtered)
                                 No batch matches this filter.
-                                <a href="{{url('admin/entry/rfdm')}}">Clear it</a> to see everything.
+                                <a href="{{url('admin/incoming-entries/finished-products')}}">Clear it</a> to see everything.
                             @else
                                 No RFD material has been received yet.
                                 <a href="{{url('admin/add-incoming-material')}}">Add the first batch</a>.
@@ -320,6 +460,43 @@
 
 <div id="rfToast"></div>
 <div id="rfTip"></div>
+
+<div class="modal fade sdx" id="RfDocModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                <span aria-hidden="true">&times;</span>
+                </button>
+                <h5 class="modal-title" id="RfDocTitle"></h5>
+            </div>
+            <form method="post" action="{{url('admin/inventory/batch-document')}}"
+                  enctype="multipart/form-data" id="RfDocForm">@csrf
+                <input type="hidden" name="id" value="">
+                <input type="hidden" name="field" value="">
+                <div class="modal-body">
+                    <div class="sdx-f">
+                        <label>Batch</label>
+                        <div class="sdx-readonly" id="RfDocBatch"></div>
+                    </div>
+                    <div class="sdx-f">
+                        <label for="rf-doc-file">File <span class="rq">*</span></label>
+                        <input type="file" name="file" id="rf-doc-file" class="sdx-in"
+                               accept=".pdf,.jpg,.jpeg,.png" required>
+                        <div class="sdx-hint" id="RfDocHint">PDF, JPG or PNG &middot; up to 10 MB</div>
+                    </div>
+                    <div class="sdx-note" id="RfDocNote" style="margin:16px 0 0;display:none">
+                        The file already on this batch is replaced and the old one is deleted.
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="sdx-btn ghost" data-dismiss="modal">Cancel</button>
+                    <button type="submit" class="sdx-btn g" id="RfDocSubmit">Attach</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 
 <div class="modal fade" id="RfDeleteModal" tabindex="-1" role="dialog" aria-hidden="true">
     <div class="modal-dialog modal-sm" role="document">
@@ -367,10 +544,59 @@ function rfToast(message, bad){
     rfToastTimer = setTimeout(function(){ $('#rfToast').fadeOut(200); }, 3200);
 }
 
+/* ══════════════ Attach or replace a document ══════════════
+   Paperwork turns up after the material does, so a batch can be entered
+   with neither and have them added here. Replacing is the same operation
+   as attaching the first one, worded differently so it is clear the old
+   file goes. */
+var RF_DOC_SAVING = false;
+
+$(document).on('click', '#rfPage .RfDoc', function(){
+    var $b   = $(this);
+    var has  = String($b.data('has')) === '1';
+    var what = $b.data('short') === 'COA' ? 'COA' : 'Internal QC Report';
+
+    RF_DOC_SAVING = false;
+    $('#RfDocForm [name=id]').val($b.data('id'));
+    $('#RfDocForm [name=field]').val($b.data('field'));
+    $('#RfDocTitle').text((has ? 'Replace ' : 'Attach ') + what);
+    $('#RfDocBatch').text($b.data('batch'));
+    $('#rf-doc-file').val('');
+    $('#RfDocHint').text('PDF, JPG or PNG · up to 10 MB');
+    $('#RfDocNote').toggle(has);
+    $('#RfDocSubmit').prop('disabled', false).text(has ? 'Replace It' : 'Attach');
+    $('#RfDocModal').modal('show');
+});
+
+/* Caught here as well as on the server: a 40 MB scan that only fails after
+   the upload is a wasted minute. */
+$(document).on('change', '#rf-doc-file', function(){
+    var file = this.files && this.files[0];
+
+    if (file && file.size > 10 * 1024 * 1024) {
+        this.value = '';
+        $('#RfDocHint').html('<span style="color:#d14343">That file is '
+            + (file.size / 1048576).toFixed(1) + ' MB — the limit is 10 MB.</span>');
+        return;
+    }
+
+    $('#RfDocHint').text(file ? file.name : 'PDF, JPG or PNG · up to 10 MB');
+});
+
+$(document).on('submit', '#RfDocForm', function(){
+    if (RF_DOC_SAVING) { return false; }
+
+    RF_DOC_SAVING = true;
+    $('#RfDocSubmit').prop('disabled', true).text('Uploading…');
+    $('.loadingDiv').show();
+
+    return true;
+});
+
 /* ══════════════ Why a batch cannot be deleted ══════════════
    The dead button says what is holding the batch on hover. One panel on
    <body> follows whichever button is hovered. */
-$(document).on('mouseenter', '#rfPage .rf-del.off', function(){
+$(document).on('mouseenter', '#rfPage .rf-ic.del.off', function(){
     var why = $(this).attr('data-why');
 
     if (!why) { return; }
@@ -389,7 +615,7 @@ $(document).on('mouseenter', '#rfPage .rf-del.off', function(){
     });
 });
 
-$(document).on('mouseleave', '#rfPage .rf-del.off', function(){
+$(document).on('mouseleave', '#rfPage .rf-ic.del.off', function(){
     $('#rfTip').hide();
 });
 
@@ -449,4 +675,7 @@ $(document).on('click', '#rfPage .rf-pill', function(){
     });
 });
 </script>
+
+@include('admin.inventories.partials.stock-adjustment-styles')
+@include('admin.inventories.partials.batch-history-modal')
 @stop

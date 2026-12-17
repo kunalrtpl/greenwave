@@ -5,8 +5,12 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\ProductInventory;
 use App\Services\BatchAdjustmentService;
+use App\Services\PackingAdjustmentService;
 use App\Services\ProductBatchService;
+use App\PackingType;
 use Illuminate\Http\Request;
+use Carbon\Carbon;
+use Mpdf\Mpdf;
 use Illuminate\Validation\ValidationException;
 use Redirect;
 use Session;
@@ -33,6 +37,12 @@ class StockAdjustmentController extends Controller
     public function index(Request $request)
     {
         Session::put('active', 'stockAdjustment');
+
+        // ?tab=packing still works, for any link already saved or bookmarked
+        // before the packing tab got a route of its own.
+        if ($request->input('tab') === 'packing') {
+            return $this->packing($request);
+        }
 
         $data = [
             'name'     => $request->input('name'),
@@ -70,9 +80,20 @@ class StockAdjustmentController extends Controller
             $batches = $batches->where('product_inventories.remaining_stock', '>', 0);
         }
 
-        $batches = $batches->orderBy('product_inventories.id', 'DESC')->paginate(25);
+        /*
+         | Ordered by the date the Received column shows, not by the order
+         | the entries were typed in. incoming_date is routinely backdated —
+         | a batch received on the 25th is often entered on the 2nd — so
+         | sorting by id made the dates on screen jump about. The id breaks
+         | ties, so several batches received the same day still read
+         | newest-entered first.
+         */
+        $batches = $batches
+            ->orderBy('product_inventories.incoming_date', 'DESC')
+            ->orderBy('product_inventories.id', 'DESC')
+            ->paginate(25);
 
-        $title   = "Stock Adjustment";
+        $title   = "Finished Products (Stock Adjustment)";
         $reasons = BatchAdjustmentService::reasons();
 
         return view('admin.inventories.stock-adjustment')
@@ -154,7 +175,234 @@ class StockAdjustmentController extends Controller
         return response()->json([
             'status'  => true,
             'message' => $message,
-            'url'     => url('/admin/stock-adjustment'),
+            'url'     => url('/admin/stock-adjustment/finished-products'),
+        ]);
+    }
+
+    /* ═══════════════════ Packing material ═══════════════════ */
+
+    /**
+     * The packing tab: every packing type and what stores hold of it.
+     *
+     * Packing has no batches — a bag is a bag — so this lists the types
+     * themselves rather than consignments, and the history is the ledger of
+     * everything that has moved for that type.
+     *
+     * It has a route and a menu entry of its own rather than living behind
+     * a query string, because the sidebar matches the current route's uri
+     * and the role screen grants access per route: on ?tab=packing both
+     * menu entries would light up and neither could be granted separately.
+     */
+    public function packing(Request $request)
+    {
+        Session::put('active', 'packingStockAdjustment');
+
+        return $this->packingIndex($request);
+    }
+
+    private function packingIndex(Request $request)
+    {
+        $data = [
+            'name' => $request->input('name'),
+            'show' => $request->input('show'),
+            'tab'  => 'packing',
+        ];
+
+        $packings = PackingType::where('status', 1);
+
+        if (!empty($data['name'])) {
+            $packings = $packings->where('name', 'like', '%' . $data['name'] . '%');
+        }
+
+        if ($data['show'] !== 'all') {
+            $packings = $packings->where('stock', '>', 0);
+        }
+
+        $packings = $packings->orderBy('name')->paginate(25);
+
+        $title   = "Packing Material (Stock Adjustment)";
+        $reasons = BatchAdjustmentService::reasons();
+
+        return view('admin.inventories.stock-adjustment-packing')
+            ->with(compact('title', 'packings', 'data', 'reasons'));
+    }
+
+    /** Take a qty of packing out of stores. */
+    public function storePacking(Request $request)
+    {
+        try {
+            app(PackingAdjustmentService::class)->reduce($request->input('packing_type_id'), $request->all());
+        } catch (ValidationException $e) {
+            return Redirect::back()->with('flash_message_error', $this->firstError($e));
+        }
+
+        $packing = PackingType::find($request->input('packing_type_id'));
+
+        return Redirect::back()->with(
+            'flash_message_success',
+            (int) $request->input('qty') . ' × ' . ($packing ? $packing->name : 'packing')
+                . ' written off. ' . ($packing ? (int) $packing->stock . ' left.' : '')
+        );
+    }
+
+    /** Everything that has moved for one packing type. */
+    public function packingHistory(Request $request)
+    {
+        $packing = PackingType::find($request->input('packing_type_id'));
+
+        if (!$packing) {
+            return response()->json(['status' => false, 'message' => 'That packing type no longer exists.'], 404);
+        }
+
+        return response()->json([
+            'status'    => true,
+            'name'      => $packing->name,
+            'remaining' => (int) $packing->stock,
+            'rows'      => app(PackingAdjustmentService::class)->history($packing),
+        ]);
+    }
+
+    /* ═══════════════════ The ledger as a PDF ═══════════════════ */
+
+    /**
+     * A batch's ledger, printed.
+     *
+     * The same sheet the History popup draws. Stores asked for it on paper
+     * because a write-off is the kind of entry somebody comes back and
+     * questions months later, and "here is the batch from the day it
+     * arrived" settles it in one page.
+     */
+    public function historyPdf(Request $request)
+    {
+        $batch = $this->batch((string) $request->input('batch_ref'));
+
+        if (!$batch) {
+            return Redirect::to('admin/stock-adjustment/finished-products')
+                ->with('flash_message_error', 'That batch no longer exists.');
+        }
+
+        $rows = app(BatchAdjustmentService::class)->history($batch);
+
+        return $this->ledgerPdf([
+            'kind'      => 'Batch Ledger',
+            'title'     => optional(\App\Product::find($batch->productId))->product_name ?: 'Product',
+            'subtitle'  => 'Batch ' . $batch->batchNo . ' · ' . $batch->source->label(),
+            'unit'      => 'Kg',
+            'decimals'  => 3,
+            'remaining' => (float) $batch->remainingQty,
+            'rows'      => $rows,
+            'file'      => 'batch-ledger-' . str_slug($batch->batchNo),
+        ]);
+    }
+
+    /** The same, for a packing type. */
+    public function packingHistoryPdf(Request $request)
+    {
+        $packing = PackingType::find($request->input('packing_type_id'));
+
+        if (!$packing) {
+            return Redirect::to('admin/stock-adjustment/packing-material')
+                ->with('flash_message_error', 'That packing type no longer exists.');
+        }
+
+        return $this->ledgerPdf([
+            'kind'      => 'Packing Ledger',
+            'title'     => $packing->name,
+            'subtitle'  => 'Packing material · no batches',
+            'unit'      => 'packs',
+            'decimals'  => 0,
+            'remaining' => (float) $packing->stock,
+            'rows'      => app(PackingAdjustmentService::class)->history($packing),
+            'file'      => 'packing-ledger-' . str_slug($packing->name),
+        ]);
+    }
+
+    /**
+     * Render one of those two into a PDF.
+     *
+     * Both sheets are the same shape — an opening line, movements, a
+     * closing balance and a tally — so they share a view and differ only
+     * in what a quantity is called and how many decimals it carries.
+     */
+    private function ledgerPdf(array $sheet)
+    {
+        $this->needMemory(256);
+
+        $totalIn  = 0;
+        $totalOut = 0;
+
+        foreach ($sheet['rows'] as $row) {
+            $totalIn  += (float) $row['in'];
+            $totalOut += (float) $row['out'];
+        }
+
+        $sheet['total_in']  = round($totalIn, 3);
+        $sheet['total_out'] = round($totalOut, 3);
+
+        // In less Out has to land on what the batch holds today. When it
+        // does not, something moved stock without writing a line, and the
+        // sheet says so rather than printing a total it cannot stand behind.
+        $sheet['tallies'] = abs(($sheet['total_in'] - $sheet['total_out']) - $sheet['remaining']) < 0.001;
+        $sheet['drift']   = round(($sheet['total_in'] - $sheet['total_out']) - $sheet['remaining'], 3);
+
+        $sheet['generated_at'] = Carbon::now();
+        $sheet['generated_by'] = auth()->check() ? auth()->user()->name : 'System';
+
+        $html = view('reports.stock_ledger_pdf', compact('sheet'))->render();
+
+        $mpdf = new Mpdf([
+            'mode'              => 'utf-8',
+            'format'            => 'A4',
+            'orientation'       => 'P',
+            'margin_top'        => 12,
+            'margin_bottom'     => 14,
+            'margin_left'       => 10,
+            'margin_right'      => 10,
+            'default_font'      => 'dejavusans',
+            'default_font_size' => 9,
+            'tempDir'           => storage_path('app/mpdf-temp'),
+        ]);
+
+        $mpdf->SetTitle($sheet['kind']);
+        $mpdf->SetAuthor('Greenwave');
+
+        $mpdf->SetHTMLFooter(
+            '<table width="100%" style="border-top:0.6px solid #d9e2dd; font-size:6.5px; color:#9aa8a1;">
+                <tr>
+                    <td style="font-weight:bold; color:#53655c;">Greenwave &bull; ' . e($sheet['kind']) . '</td>
+                    <td align="center">Confidential &mdash; Internal Use Only</td>
+                    <td align="right">Page {PAGENO} of {nbpg}</td>
+                </tr>
+            </table>'
+        );
+
+        $mpdf->WriteHTML($html);
+
+        $name = $sheet['file'] . '-' . Carbon::now()->format('Ymd') . '.pdf';
+
+        return response($mpdf->Output($name, 'S'), 200, [
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="' . $name . '"',
+        ]);
+    }
+
+    /** Take a packing write-off back. */
+    public function undoPacking(Request $request)
+    {
+        try {
+            $result = app(PackingAdjustmentService::class)->undo($request->input('ledger_id'));
+        } catch (ValidationException $e) {
+            return response()->json(['status' => false, 'message' => $this->firstError($e)], 422);
+        }
+
+        $message = $result['qty'] . ' × ' . $result['name'] . ' has gone back into stores.';
+
+        Session::flash('flash_message_success', $message);
+
+        return response()->json([
+            'status'  => true,
+            'message' => $message,
+            'url'     => url('/admin/stock-adjustment?tab=packing'),
         ]);
     }
 

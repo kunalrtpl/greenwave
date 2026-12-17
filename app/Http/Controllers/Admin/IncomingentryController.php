@@ -277,7 +277,9 @@ class IncomingentryController extends Controller
             'allowed_for' => $Request->input('allowed_for'),
         );
 
-        $batches = ProductInventory::with('addedby')
+        // packingType comes along so the list can show what each batch
+        // arrived in without a query per row.
+        $batches = ProductInventory::with('addedby', 'packingType')
             ->join('products', 'products.id', '=', 'product_inventories.product_id')
             ->select('product_inventories.*', 'products.product_name', 'products.product_code')
             ->where('product_inventories.type', ProductInventory::TYPE_RFD);
@@ -314,13 +316,23 @@ class IncomingentryController extends Controller
             );
         }
 
-        $batches = $batches->orderBy('product_inventories.id', 'DESC')->paginate(25);
+        /*
+         | Ordered by the date the Received column shows — the day the
+         | material arrived — newest first. incoming_date is routinely
+         | backdated, so ordering by id made the dates on screen jump about.
+         | The id breaks ties, so batches received the same day still read
+         | newest-entered first.
+         */
+        $batches = $batches
+            ->orderBy('product_inventories.incoming_date', 'DESC')
+            ->orderBy('product_inventories.id', 'DESC')
+            ->paginate(25);
 
         // Why each batch on this page may not be deleted, keyed by id, asked
         // for the whole page at once rather than per row.
         $blocked = app(\App\Services\BatchEntryService::class)->blockedReasons($batches);
 
-        $title = "Ready for Dispatch Material Entries";
+        $title = "Finished Products (Incoming Entries)";
 
         return View::make('admin.entries.rfdm')->with(compact('title', 'batches', 'data', 'blocked'));
     }
@@ -381,6 +393,72 @@ class IncomingentryController extends Controller
      * The row used to be removed with a bare delete(), which left the stock
      * it had credited behind and orphaned anything pointing at it.
      */
+    /**
+     * Attach or replace a batch's COA / internal QC report.
+     *
+     * Paperwork routinely turns up after the material does, so the entry is
+     * never held back for it — it is added here instead, and replacing one
+     * is the same operation as adding the first.
+     *
+     * The file the batch had is deleted once the new one is in place, so the
+     * folder does not fill up with copies nothing points at.
+     */
+    public function updateBatchDocument(Request $request){
+        $field = $request->input('field');
+
+        if(!in_array($field, array('coa', 'qc_report'), true)){
+            return Redirect::back()->with('flash_message_error','That is not a document this screen can change.');
+        }
+
+        $batch = ProductInventory::where('id',$request->input('id'))
+            ->where('type', ProductInventory::TYPE_RFD)
+            ->first();
+
+        if(!$batch){
+            return Redirect::back()->with('flash_message_error','That batch no longer exists.');
+        }
+
+        $validator = Validator::make($request->all(), [
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:10240',
+        ], [
+            'file.required' => 'Choose a file to attach.',
+            'file.mimes'    => 'It has to be a PDF, JPG or PNG.',
+            'file.max'      => 'It is over the 10 MB limit.',
+        ]);
+
+        if($validator->fails()){
+            return Redirect::back()->with('flash_message_error', $validator->errors()->first());
+        }
+
+        $file     = $request->file('file');
+        $previous = $batch->{$field};
+        $name     = $field.'-'.uniqid().date('h-i-s').'.'.$file->getClientOriginalExtension();
+
+        // public_path, not a relative 'InventoryMedias/': a relative target
+        // resolves against the working directory, which is public/ under a
+        // web server but the project root under artisan and in tests — the
+        // file then lands outside the docroot and its link 404s.
+        $file->move(public_path('InventoryMedias'), $name);
+
+        $batch->{$field} = $name;
+        $batch->save();
+
+        if($previous && $previous !== $name && file_exists(public_path('InventoryMedias/'.$previous))){
+            @unlink(public_path('InventoryMedias/'.$previous));
+        }
+
+        \Log::info('[batch-doc] '.$field.($previous ? ' replaced' : ' attached').' on batch '.$batch->supplier_batch_no, [
+            'product_inventory_id' => $batch->id,
+            'file'                 => $name,
+            'replaced'             => $previous,
+            'by'                   => Auth::check() ? Auth::user()->id : null,
+        ]);
+
+        return Redirect::back()->with('flash_message_success',
+            ($field === 'coa' ? 'COA' : 'QC report').' '.($previous ? 'replaced' : 'attached')
+            .' for batch '.$batch->supplier_batch_no.'.');
+    }
+
     public function deleteOspEntry($id){
         $batch = ProductInventory::where('id',$id)->first();
 

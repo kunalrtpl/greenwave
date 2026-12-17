@@ -85,7 +85,7 @@ class MonthlyVisitAnalysisController extends Controller
                 ->with('flash_message_error', 'That employee is not part of the Monthly Visit Analysis list.');
         }
 
-        ini_set('memory_limit', '256M');
+        $this->needMemory(256);
 
         $user       = User::find($employee->id);
         $monthStart = Carbon::create((int) $request->year, (int) $request->month, 1)->startOfMonth();

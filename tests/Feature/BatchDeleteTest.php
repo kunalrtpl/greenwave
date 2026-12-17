@@ -220,7 +220,388 @@ class BatchDeleteTest extends TestCase
         $this->assertContains('already been deleted', $this->service()->delete($batch));
     }
 
+    /* ─────────────────── COA and the QC report ─────────────────── */
+
+    /** @test */
+    public function a_document_can_be_attached_after_the_batch_was_entered()
+    {
+        $batch = $this->received(100, 'DOC-ADD');
+
+        $this->assertSame('', (string) $batch->coa, 'entered without one');
+
+        $this->attach($batch, 'coa')->assertStatus(302);
+
+        $saved = ProductInventory::find($batch->id)->coa;
+
+        $this->assertNotEmpty($saved);
+        $this->assertStringStartsWith('coa-', $saved);
+        $this->assertFileExists(public_path('InventoryMedias/' . $saved));
+
+        @unlink(public_path('InventoryMedias/' . $saved));
+    }
+
+    /** Replacing takes the old file off disk; nothing points at it any more. */
+    /** @test */
+    public function replacing_a_document_deletes_the_one_it_replaced()
+    {
+        $batch = $this->received(100, 'DOC-REPLACE');
+
+        $this->attach($batch, 'qc_report')->assertStatus(302);
+        $first = ProductInventory::find($batch->id)->qc_report;
+
+        $this->attach($batch, 'qc_report')->assertStatus(302);
+        $second = ProductInventory::find($batch->id)->qc_report;
+
+        $this->assertNotSame($first, $second, 'a new file is stored');
+        $this->assertFileNotExists(public_path('InventoryMedias/' . $first), 'and the old one is gone');
+        $this->assertFileExists(public_path('InventoryMedias/' . $second));
+
+        @unlink(public_path('InventoryMedias/' . $second));
+    }
+
+    /** @test */
+    public function only_the_two_documents_can_be_written_through_this_route()
+    {
+        $batch = $this->received(100, 'DOC-FIELD');
+
+        $this->attach($batch, 'remarks')->assertStatus(302);
+
+        $this->assertSame('Test batch', ProductInventory::find($batch->id)->remarks,
+            'the row is untouched');
+    }
+
+    /** @test */
+    public function a_document_has_to_be_a_pdf_or_an_image()
+    {
+        $batch = $this->received(100, 'DOC-TYPE');
+
+        $this->actingAs($this->admin)->post('/admin/inventory/batch-document', [
+            'id'    => $batch->id,
+            'field' => 'coa',
+            'file'  => \Illuminate\Http\UploadedFile::fake()->create('notes.txt', 4),
+        ])->assertStatus(302);
+
+        $this->assertSame('', (string) ProductInventory::find($batch->id)->coa);
+    }
+
+    /* ──────────────── The packs the entry consumed ──────────────── */
+
+    /**
+     * Receiving a batch debits packing stock through PackingStockService,
+     * which moves the column and writes a ledger line together. Deleting it
+     * has to go back the same way.
+     *
+     * @test
+     */
+    public function deleting_a_batch_puts_its_packs_back()
+    {
+        $packing = $this->packingWithStock(200);
+        $batch   = $this->receivedInPacking(1000, 'PK-BACK', $packing, 10);
+
+        $this->assertSame(190, $this->packsInStores($packing), 'the entry took ten packs');
+
+        $this->deleteBatch($batch)->assertStatus(302);
+
+        $this->assertSame(200, $this->packsInStores($packing), 'and the delete gave them back');
+    }
+
+    /**
+     * The figure and the story it is told by have to move together. A
+     * column bumped on its own would leave Packing Stock Adjustment showing
+     * a history ending at a balance the column no longer agrees with.
+     *
+     * @test
+     */
+    public function the_packs_come_back_through_the_ledger_not_around_it()
+    {
+        $packing = $this->packingWithStock(500);
+        $batch   = $this->receivedInPacking(400, 'PK-LEDGER', $packing, 8);
+
+        $before = $this->packingLines($packing)->count();
+
+        $this->deleteBatch($batch)->assertStatus(302);
+
+        $lines = $this->packingLines($packing);
+
+        $this->assertCount($before + 1, $lines, 'the return is a line of its own');
+
+        $last = $lines->last();
+
+        $this->assertSame('credit', $last->entry_type);
+        $this->assertEquals(8, $last->qty);
+        $this->assertEquals(
+            $this->packsInStores($packing),
+            (int) $last->stock_after,
+            'the ledger has to come out at what the column holds'
+        );
+    }
+
+    /**
+     * The return is packs coming back, and has to read that way.
+     *
+     * reverse() copies the original line's label, so without saying
+     * otherwise the credit would read "Used on a finished product entry"
+     * against stock moving the other way — which is how it looked on the
+     * history popup before this was fixed.
+     *
+     * @test
+     */
+    public function the_return_does_not_read_as_another_withdrawal()
+    {
+        $packing = $this->packingWithStock(400);
+        $batch   = $this->receivedInPacking(900, 'PK-WORDS', $packing, 9);
+
+        $this->deleteBatch($batch)->assertStatus(302);
+
+        $rows = app(\App\Services\PackingAdjustmentService::class)->history($packing->fresh());
+        $last = end($rows);
+
+        $this->assertSame(9, $last['in'], 'packs coming back');
+        $this->assertSame(0, $last['out']);
+        $this->assertNotContains('Used on', $last['what'], $last['what']);
+        $this->assertContains('returned', strtolower($last['what']));
+    }
+
+    /**
+     * The same line, read by the other two screens that show this ledger.
+     * All three ask PackingStockService, so they cannot drift apart.
+     *
+     * @test
+     */
+    public function a_use_and_its_return_read_differently_everywhere()
+    {
+        $out = \App\Services\PackingStockService::describe(
+            \App\PackingStockLedger::ENTRY_DEBIT,
+            \App\Services\PackingStockService::SOURCE_FINISHED_PRODUCT
+        );
+        $in = \App\Services\PackingStockService::describe(
+            \App\PackingStockLedger::ENTRY_CREDIT,
+            \App\Services\PackingStockService::SOURCE_FINISHED_PRODUCT
+        );
+
+        $this->assertNotSame($out, $in, 'a use and a return are not the same event');
+        $this->assertContains('Used', $out);
+        $this->assertContains('returned', $in);
+
+        // A receipt and its deletion, likewise.
+        $this->assertNotSame(
+            \App\Services\PackingStockService::describe(
+                \App\PackingStockLedger::ENTRY_CREDIT,
+                \App\Services\PackingStockService::SOURCE_PACKING_RECEIPT
+            ),
+            \App\Services\PackingStockService::describe(
+                \App\PackingStockLedger::ENTRY_DEBIT,
+                \App\Services\PackingStockService::SOURCE_PACKING_RECEIPT
+            )
+        );
+    }
+
+    /** @test */
+    public function the_return_names_the_entry_it_came_from()
+    {
+        $packing = $this->packingWithStock(100);
+        $batch   = $this->receivedInPacking(250, 'PK-NAMED', $packing, 5);
+
+        $this->deleteBatch($batch)->assertStatus(302);
+
+        $last = $this->packingLines($packing)->last();
+
+        $this->assertEquals($batch->id, $last->reference_id);
+        $this->assertEquals('PK-NAMED', $last->reference_no);
+
+        // 'reason' is not a column — PackingStockService folds it into the
+        // remark, which is the line Packing Stock Adjustment shows.
+        $this->assertContains('deleted', strtolower((string) $last->remarks));
+    }
+
+    /** @test */
+    public function a_batch_that_consumed_nothing_leaves_packing_stock_alone()
+    {
+        $packing = $this->packingWithStock(60);
+        $before  = $this->packingLines($packing)->count();
+
+        $batch = $this->received(300, 'PK-NONE');
+
+        $this->deleteBatch($batch)->assertStatus(302);
+
+        $this->assertSame(60, $this->packsInStores($packing));
+        $this->assertCount($before, $this->packingLines($packing), 'no line for packing never used');
+    }
+
+    /**
+     * An entry made before the packing ledger existed has no debit to
+     * reverse. Its packs still go back — as a credit of their own, rather
+     * than being silently dropped.
+     *
+     * @test
+     */
+    public function an_entry_older_than_the_ledger_still_gives_its_packs_back()
+    {
+        $packing = $this->packingWithStock(120);
+
+        $batch = $this->received(500, 'PK-OLD-ENTRY');
+        $batch->packing_type_id = $packing->id;
+        $batch->packs_consumed  = 6;
+        $batch->no_of_packs     = 6;
+        /* What the migration gives a row like this: an entry carrying a
+           pack count did take those packs out of stores, whether or not a
+           ledger existed to say so at the time. */
+        $batch->packing_consumption = 1;
+        $batch->save();
+
+        // The column alone, the way the old screen moved it — no ledger line.
+        \App\PackingType::where('id', $packing->id)->decrement('stock', 6);
+
+        $this->deleteBatch($batch)->assertStatus(302);
+
+        $this->assertSame(120, $this->packsInStores($packing));
+
+        $last = $this->packingLines($packing)->last();
+
+        $this->assertSame('credit', $last->entry_type);
+        $this->assertEquals(6, $last->qty);
+    }
+
+    /**
+     * A batch something has come out of is kept, so its packs stay out too
+     * — nothing is handed back on a delete that did not happen.
+     *
+     * @test
+     */
+    public function a_refused_delete_does_not_hand_the_packs_back()
+    {
+        $packing = $this->packingWithStock(300);
+        $batch   = $this->receivedInPacking(1000, 'PK-HELD', $packing, 20);
+
+        // Stock has gone out of it, which is what holds a batch.
+        $batch->remaining_stock = 400;
+        $batch->save();
+
+        $this->deleteBatch($batch)->assertStatus(302);
+
+        $this->assertNotNull(ProductInventory::find($batch->id), 'the batch is kept');
+        $this->assertSame(280, $this->packsInStores($packing), 'so the packs stay out');
+    }
+
     /* ─────────────────────────── Helpers ─────────────────────────── */
+
+    /** A packing type with packs in stores, received the way the screen does. */
+    private function packingWithStock($packs)
+    {
+        $packing = new \App\PackingType();
+        $packing->name               = 'BD Pack ' . uniqid();
+        $packing->tare_weight        = 0;
+        $packing->price              = 0;
+        $packing->stock              = 0;
+        $packing->lab_sample         = 0;
+        $packing->additional_packing = 0;
+        $packing->status             = 1;
+        $packing->save();
+
+        $this->actingAs($this->admin);
+
+        \App\PackingSizeInventory::createPMInventory([
+            'packing_type_id' => $packing->id,
+            'incoming_date'   => date('Y-m-d'),
+            'stock'           => $packs,
+            'remarks'         => '',
+        ]);
+
+        return $packing->fresh();
+    }
+
+    /** A batch received in that packing, debiting it the way the form does. */
+    private function receivedInPacking($qty, $batchNo, \App\PackingType $packing, $packs)
+    {
+        $batch = $this->received($qty, $batchNo);
+
+        $batch->packing_type_id     = $packing->id;
+        $batch->packs_consumed      = $packs;
+        $batch->no_of_packs         = $packs;
+        $batch->net_fill_size       = $packs > 0 ? round($qty / $packs, 3) : 0;
+        // Ours, so the packs really did leave stores.
+        $batch->packing_consumption = 1;
+        $batch->save();
+
+        \App\Services\PackingStockService::debit($packing->id, $packs, [
+            'source'       => \App\Services\PackingStockService::SOURCE_FINISHED_PRODUCT,
+            'reference'    => $batch,
+            'reference_no' => $batchNo,
+        ]);
+
+        return $batch->fresh();
+    }
+
+    /* ─────────── Packing that was never ours ─────────── */
+
+    /**
+     * An entry made against the supplier's own packing gives nothing back.
+     *
+     * The batch still carries a packing type and a pack count — that is
+     * what the material arrived in, and it is recorded either way. What
+     * it does not carry is a debit against our stores, so crediting them
+     * on delete would invent packs nobody gave out.
+     *
+     * @test
+     */
+    public function deleting_an_entry_that_consumed_no_packing_gives_nothing_back()
+    {
+        $packing = $this->packingWithStock(400);
+        $batch   = $this->receivedInPacking(900, 'PK-NOT-OURS-DEL', $packing, 9);
+
+        // The same entry, but against packing that was never ours.
+        \App\PackingStockLedger::where('reference_id', $batch->id)->delete();
+        \App\PackingType::where('id', $packing->id)->update(['stock' => 400]);
+        $batch->packing_consumption = 0;
+        $batch->save();
+
+        $before = $this->packsInStores($packing);
+        $lines  = $this->packingLines($packing);
+
+        $this->deleteBatch($batch)->assertStatus(302);
+
+        $this->assertSame($before, $this->packsInStores($packing), 'stores untouched');
+        $this->assertCount($lines->count(), $this->packingLines($packing), 'no line written');
+    }
+
+    /** The batch still goes, of course — only the packing is left alone. */
+    /** @test */
+    public function the_entry_itself_is_still_deleted()
+    {
+        $packing = $this->packingWithStock(400);
+        $batch   = $this->receivedInPacking(900, 'PK-NOT-OURS-GONE', $packing, 9);
+
+        \App\PackingStockLedger::where('reference_id', $batch->id)->delete();
+        $batch->packing_consumption = 0;
+        $batch->save();
+
+        $this->deleteBatch($batch)->assertStatus(302);
+
+        $this->assertNull(\App\ProductInventory::find($batch->id));
+    }
+
+    private function packsInStores(\App\PackingType $packing)
+    {
+        return (int) \App\PackingType::where('id', $packing->id)->value('stock');
+    }
+
+    private function packingLines(\App\PackingType $packing)
+    {
+        return \App\PackingStockLedger::where('packing_type_id', $packing->id)
+            ->orderBy('id')
+            ->get();
+    }
+
+
+    /** Posts a small PDF as one of the batch's documents. */
+    private function attach(ProductInventory $batch, $field)
+    {
+        return $this->actingAs($this->admin)->post('/admin/inventory/batch-document', [
+            'id'    => $batch->id,
+            'field' => $field,
+            'file'  => \Illuminate\Http\UploadedFile::fake()->create('report.pdf', 12, 'application/pdf'),
+        ]);
+    }
 
     private function service()
     {

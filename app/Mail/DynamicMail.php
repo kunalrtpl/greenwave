@@ -31,10 +31,19 @@ class DynamicMail extends Mailable
         // Underscore prefix so it never conflicts with any blade variable.
         // No signature change — fully backward compatible.
         if (!empty($this->mailData['_attachments']) && is_array($this->mailData['_attachments'])) {
-            foreach ($this->mailData['_attachments'] as $path) {
+            foreach ($this->mailData['_attachments'] as $attachment) {
+                /*
+                 | Either a plain path, as before, or ['path' => ..., 'as' => ...]
+                 | when the file's stored name is not what the reader should
+                 | see. A COA is saved as coa-6b1142e0f-04-17.pdf; arriving in
+                 | a dealer's inbox it should say which batch it is for.
+                 */
+                $path = is_array($attachment) ? ($attachment['path'] ?? null) : $attachment;
+                $as   = is_array($attachment) ? ($attachment['as'] ?? null) : null;
+
                 if (!empty($path) && file_exists($path)) {
                     $mail->attach($path, [
-                        'as'   => basename($path),
+                        'as'   => $as ?: basename($path),
                         'mime' => mime_content_type($path),
                     ]);
                 }

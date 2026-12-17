@@ -137,6 +137,41 @@
             <h4 class="text-center text-danger pt-3" style="display: none;" id="Inventory-supplier_batch_no"></h4>
         </div>
     </div>
+    {{--
+       COA and the internal QC report. Both optional: material is often
+       received before its paperwork catches up, and holding the entry back
+       for a document would leave the stock uncounted. They are attachments
+       on the batch, so the drop targets say what they take and show what was
+       picked rather than leaving a bare "No file chosen".
+    --}}
+    @if($data['type'] == "RFDM")
+        <div class="form-group inv-docs-row">
+            <label class="col-md-3 control-label">Documents</label>
+            <div class="col-md-9">
+                <div class="inv-docs">
+                    @foreach([
+                        ['coa', 'COA', 'Certificate of Analysis from the supplier'],
+                        ['qc_report', 'Internal QC Report', 'Our own lab report for this batch'],
+                    ] as $doc)
+                        <?php list($field, $label, $hint) = $doc; ?>
+                        <label class="inv-doc" for="inv-{{$field}}">
+                            <input type="file" id="inv-{{$field}}" name="{{$field}}"
+                                   accept=".pdf,.jpg,.jpeg,.png"
+                                   class="inv-doc-input" data-label="{{$label}}">
+                            <span class="ic"><i class="fa fa-paperclip"></i></span>
+                            <span class="tx">
+                                <b>{{$label}} <em>optional</em></b>
+                                <small class="d">{{$hint}}</small>
+                                <small class="f">PDF, JPG or PNG &middot; up to 10 MB</small>
+                            </span>
+                            <a href="javascript:;" class="rm" title="Remove this file"><i class="fa fa-times"></i></a>
+                        </label>
+                        <h4 class="text-center text-danger pt-3" style="display: none;" id="Inventory-{{$field}}"></h4>
+                    @endforeach
+                </div>
+            </div>
+        </div>
+    @endif
     @if($data['type'] == "RFDM")
         {{-- Where this batch may be used. Both ticked by default, so the
              ordinary entry behaves as it always has; untick one to hold the
@@ -181,80 +216,90 @@
        the comment "hidden block"). Nothing else has to change.
        ===========================================================================
     --}}
-    @if(false) {{-- hidden block: delete this line to restore --}}
-    @if($data['type'] =="RFDM")
-        <div class="form-group">
-            <label class="col-md-3 control-label">Attach COA </label>
-            <div class="col-md-4">
-                <input class="form-control" type="file" name="coa">
-                <h4 class="text-center text-danger pt-3" style="display: none;" id="Inventory-coa"></h4>
+    {{--
+       Packing Details. Which packing this batch arrived in, and the sum that
+       proves it: packs × fill has to come to the qty entered above, or the
+       entry is refused. One packing type per batch — a drum of material does
+       not arrive in two kinds of bag.
+
+       Choosing a type takes its packs out of stores, so each option carries
+       its current stock and the row says what is left after this entry.
+    --}}
+    @if($data['type'] == "RFDM")
+        <?php $packing_types = \App\PackingType::packing_types(); ?>
+        <div class="form-group inv-pack-row">
+            {{-- The section heading is set apart from the field labels around
+                 it: this is a block with a rule of its own, not another box to
+                 fill, and the desk reads past it when it looks the same as
+                 "Remarks". --}}
+            <div class="pk-head">
+                <label class="pk-title">Packing Details <span class="asteric">*</span></label>
+                {{-- Whether the packing is ours at all.
+                     Material can arrive in the supplier's own drums, or in bags
+                     paid for against another account — the entry still has to be
+                     made, but nothing leaves our packing stores against it.
+                     Ticked by default, because the ordinary entry does consume
+                     packing and should behave exactly as it always has.
+
+                     The hidden input is what makes an unticked box reach the
+                     server as 0 — a cleared checkbox posts nothing at all. --}}
+                <label class="inv-check pk-consume">
+                    <input type="hidden" name="packing_consumption" value="0">
+                    <input type="checkbox" name="packing_consumption" value="1"
+                           id="inv-packing-consumption" checked>
+                    <span>Packing consumed from our stores</span>
+                </label>
             </div>
-        </div>
-        <div class="form-group">
-            <label class="col-md-3 control-label">Attach QC Report </label>
-            <div class="col-md-4">
-                <input class="form-control" type="file" name="qc_report">
-                <h4 class="text-center text-danger pt-3" style="display: none;" id="Inventory-qc_report"></h4>
+            <div class="col-md-9 pk-body">
+                <div class="inv-pack">
+                    <div class="pk-f pk-type">
+                        <label for="inv-packing-type">Packing Type</label>
+                        {{-- select2 is initialised on inv:rendered, because this
+                             partial arrives by ajax after the page is up. --}}
+                        <select class="form-control select2 finalPackingType" id="inv-packing-type"
+                                name="final_packing_type" required>
+                            <option value="">— Select Packing —</option>
+                            @foreach($packing_types as $packingType)
+                                <option value="{{$packingType['id']}}" data-stock="{{(int) $packingType['stock']}}">
+                                    {{$packingType['name']}} — {{(int) $packingType['stock']}} in stock
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="pk-f">
+                        <label for="inv-packs">No. of Packs</label>
+                        <input type="number" class="form-control finalNoOfPacks" id="inv-packs"
+                               name="final_no_of_packs" min="1" step="1" placeholder="0" required>
+                    </div>
+                    <div class="pk-x">×</div>
+                    <div class="pk-f">
+                        <label for="inv-fill">Fill Per Pack (Kg)</label>
+                        <input type="number" class="form-control finalNetFillSize" id="inv-fill"
+                               name="final_net_fill_size" min="0.001" step="0.001" placeholder="0" required>
+                    </div>
+                    <div class="pk-x">=</div>
+                    <div class="pk-f pk-total">
+                        <label>Total Filled</label>
+                        <div class="pk-sum"><b id="inv-pack-total">0</b> Kg</div>
+                    </div>
+                </div>
+                {{-- The packs that leave stores are the packs this batch came
+                     in, so it is posted from the same field rather than asked
+                     for twice as the old form did. --}}
+                <input type="hidden" name="packs_consumed" id="inv-packs-consumed" value="">
+                <div class="inv-pack-msg" id="inv-pack-msg">
+                    Packs × fill per pack has to come to the qty entered above.
+                </div>
+                {{-- The packing above is still recorded; this says what will
+                     not follow from it. --}}
+                <div class="pk-off-note" id="inv-pack-off">
+                    <i class="fa fa-info-circle"></i>
+                    Recorded for the batch only — these packs do not come out of
+                    packing stores, and none go back if the entry is deleted.
+                </div>
+                <h4 class="text-center text-danger pt-3" style="display: none;" id="Inventory-final_packing_errors"></h4>
             </div>
         </div>
     @endif
-    @if($data['type'] =="RFDM")
-        <table class="table table-bordered table-stripped">
-            <tr>
-                <th colspan="4" style="font-size: 15px; background-color: #D3D3D3; text-align: center;border-right: 5px solid;">PACKING DETAILS</th>
-                <th colspan="2" style="font-size: 15px; text-align: center; background-color: #bdd6ee;border-right: 5px solid;">PACKING CONSUMPTION</th>
-                <th colspan="2" style="font-size: 15px; text-align: center; background-color: #ffe599;">LABEL CONSUMPTION</th>
-            </tr>
-            <tr>
-                <th width="20%" style="text-align: center; background-color:#EEEEEE;">Packing Type</th>
-                <th width="10%" style="text-align: center; background-color:#EEEEEE;">No. of Packs</th>
-                <th width="10%" style="text-align: center; background-color:#EEEEEE;">Fill Size</th>
-                <th width="10%" style="text-align: center; background-color:#EEEEEE; border-right: 5px solid;">Total Material Filled</th>
-                <th width="10%" style="text-align: center; background-color:#deeaf6;">Packing Type</th>
-                <th width="10%" style="text-align: center; background-color:#deeaf6;border-right: 5px solid;">No. of Packs Consumed</th>
-                <th width="15%" style="text-align: center; background-color:#fff2cc;">Label Type</th>
-                <th style="text-align: center; background-color:#fff2cc;">No. of Labels Consumed</th>
-            </tr>
-            <tr>
-                <td>
-                    <?php $packing_types = \App\PackingType::packing_types();
-                    ?>
-                    <select class="form-control finalPackingType" name="final_packing_type" required>
-                        <option value="">Please Select</option>
-                        @foreach($packing_types as $packingType)
-                            <option data-tare_weight="{{$packingType['tare_weight']}}" data-stock="{{$packingType['stock']}}" value="{{$packingType['id']}}">{{$packingType['name']}}</option>
-                        @endforeach
-                    </select>
-                    <p class="text-center"></p>
-                </td>
-                <td>
-                    <input placeholder="No. of Packs" type="number" name="final_no_of_packs" class="form-control finalNoOfPacks" required>
-                </td>
-                <td>
-                    <input placeholder="Net Fill Size" type="number" name="final_net_fill_size" class="form-control finalNetFillSize" required>
-                    <p class="text-center"></p>
-                </td>
-                <td style="border-right: 5px solid;">
-                    <p class="text-center"></p>
-                </td> 
-                <td>
-                    <p class="text-center"></p>
-                </td>
-                <td style="border-right: 5px solid;">
-                    <input placeholder="No. of Packs Consumed" type="number" name="packs_consumed" class="form-control" required>
-                </td>
-                <td>
-                    <select class="form-control" name="label_id" required>
-                        <option value="">Please Select</option>
-                    </select>
-                </td>
-                <td>
-                    <input placeholder="No. of Labels Consumed" type="number" name="labels_consumed" class="form-control" required>
-                </td>
-            </tr>
-        </table>
-        <h4 class="text-center text-danger pt-3" style="display: none;" id="Inventory-final_packing_errors"></h4>
-        <hr class="bold-hr">
-    @endif
-    @endif {{-- hidden block: delete this line to restore --}}
+
 @endif

@@ -10,6 +10,7 @@ use App\PackingType;
 use App\RawMaterialInventory;
 use App\RawMaterialInventoryHistory;
 use App\PackingSizeInventory;
+use App\Services\PackingReceiptService;
 use App\ProductInventory;
 use App\PackingLabelInventory;
 use App\ProductInventoryHistory;
@@ -34,11 +35,25 @@ class InventoryController extends Controller
                         'stock' => 'bail|required|numeric',
                         'raw_material_id' => 'bail|required_if:type,==,RM|nullable|exists:raw_materials,id',
                         'supplier_batch_no' => $this->batchNoRules($request->input('type')),
+                        /*
+                         | COA and the internal QC report, both optional:
+                         | material is often received before its paperwork
+                         | catches up, and holding the entry back for a
+                         | document would leave the stock uncounted. Bounded
+                         | all the same, because anything uploaded here is
+                         | served back out of a public folder.
+                         */
+                        'coa'       => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
+                        'qc_report' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
                         /*'raw_material_price' => 'bail|required_if:type,==,RM|nullable|regex:/^\d+(\.\d{1,2})?$/'*/
                     ],
                     [
                         'supplier_batch_no.required' => 'Batch No. is required.',
                         'supplier_batch_no.unique' => 'This Batch No. has already been added. Please use a different one.',
+                        'coa.mimes'           => 'The COA has to be a PDF, JPG or PNG.',
+                        'coa.max'             => 'The COA is over the 10 MB limit.',
+                        'qc_report.mimes'     => 'The QC report has to be a PDF, JPG or PNG.',
+                        'qc_report.max'       => 'The QC report is over the 10 MB limit.',
                     ]
                 );
                 if($validator->passes()) {
@@ -58,7 +73,7 @@ class InventoryController extends Controller
                         PackingSizeInventory::createPMInventory($data);
                         DB::commit();
                         $message = "Packing Material been added successfully";
-                        $redirectTo = url('/admin/inventory/pm');
+                        $redirectTo = url('/admin/incoming-entries/packing-material');
                         return response()->json(['status'=>true,'message'=>'ok','url'=>$redirectTo]);
                     }elseif($data['type'] =="PL"){
                         DB::beginTransaction();
@@ -69,34 +84,89 @@ class InventoryController extends Controller
                         return response()->json(['status'=>true,'message'=>'ok','url'=>$redirectTo]);
                     }elseif($data['type'] =="SRM" || $data['type'] =="RFDM"){
                         /*
-                         | The packing / label section of this form is commented out for
-                         | now (see append-material-details.blade.php). These checks are
-                         | kept untouched and simply skipped while those inputs are not
-                         | posted — they start working again the day the section returns.
+                         | Packing details, for finished product only.
+                         |
+                         | Which packing the batch arrived in, and the sum
+                         | that proves it: packs × fill has to come to the
+                         | qty. That is the whole point of the section — it
+                         | is how the entry says the material really is in
+                         | the packing it claims, so it is mandatory and the
+                         | entry is refused without it.
+                         |
+                         | Sale return (SRM) does not ask for packing, so none
+                         | of this applies to it.
                          */
-                        if($data['type'] =="RFDM" && isset($data['final_packing_type'])){
-                            $packing_type_info = PackingType::find($data['final_packing_type']);
-                            if($packing_type_info['stock'] <$data['packs_consumed']){
+                        /*
+                         | Whether the packing is this factory's at all.
+                         |
+                         | Material can arrive in the supplier's own drums,
+                         | or in bags paid for against another account. What
+                         | it arrived in is still recorded — that is worth
+                         | knowing whoever paid for it — and the sum below
+                         | still has to prove the qty. The one thing that
+                         | changes is whether our stores gives the packs
+                         | out, which is also the only thing our stores
+                         | figure can speak to.
+                         */
+                        $data['packing_consumption'] =
+                            $data['type'] == "RFDM" && !empty($data['packing_consumption']) ? 1 : 0;
+
+                        if($data['type'] == "RFDM"){
+                            $packing = isset($data['final_packing_type'])
+                                ? PackingType::find($data['final_packing_type'])
+                                : null;
+
+                            if(!$packing){
                                 return response()->json([
                                     'status' => false,
-                                    'errors' => array('final_packing_errors'=>$packing_type_info['name'] ." doesnot have sufficent stock")
+                                    'errors' => array('final_packing_errors'=>'Choose the packing this material came in.')
                                 ]);
                             }
-                            if($data['final_no_of_packs'] < $data['packs_consumed']){
+
+                            $packs = (int) array_get($data, 'final_no_of_packs');
+                            $fill  = (float) array_get($data, 'final_net_fill_size');
+
+                            if($packs < 1 || $fill <= 0){
                                 return response()->json([
                                     'status' => false,
-                                    'errors' => array('final_packing_errors'=>$packing_type_info['name']." consumed packs should not be greater then No. of packs")
+                                    'errors' => array('final_packing_errors'=>'Enter the number of packs and the fill per pack.')
                                 ]);
                             }
-                            $totalMaterialFilled = $data['final_no_of_packs'] * $data['final_net_fill_size'];
-                            if($data['stock'] != $totalMaterialFilled){
+
+                            $totalMaterialFilled = round($packs * $fill, 3);
+
+                            if(round((float) $data['stock'], 3) != $totalMaterialFilled){
                                 return response()->json([
                                     'status' => false,
-                                    'type' =>'issueQty',
-                                    'errors' => array('final_packing_errors'=>"Total Material filled should be ".$data['stock']."kg")
+                                    'type'   => 'issueQty',
+                                    'errors' => array('final_packing_errors'=>
+                                        $packs.' packs of '.$fill.' Kg comes to '.$totalMaterialFilled
+                                        .' Kg, but the qty entered is '.$data['stock'].' Kg.')
                                 ]);
                             }
+
+                            /*
+                             | The packs leave stores with the batch, so there
+                             | have to be that many — but only when they are
+                             | ours to give. Material can arrive in the
+                             | supplier's own drums, or in bags paid for
+                             | against another account; what it came in is
+                             | still recorded, and our stores figure has
+                             | nothing to say about it.
+                             */
+                            if($data['packing_consumption'] && (int) $packing->stock < $packs){
+                                return response()->json([
+                                    'status' => false,
+                                    'errors' => array('final_packing_errors'=>
+                                        'Only '.(int) $packing->stock.' × '.$packing->name
+                                        .' in stores — '.$packs.' needed.')
+                                ]);
+                            }
+
+                            // What actually comes out of stores.
+                            $data['packs_consumed'] = $packs;
                         }
+
                         DB::beginTransaction();
                         $ospinvid = ProductInventory::createOSPInventory($data);
                         $this->uploadReports($ospinvid,$request);
@@ -107,7 +177,7 @@ class InventoryController extends Controller
                             $message = "Sale Return Material request has been added successfully";
                             Session::flash('flash_message_success',$message);
                         }else{
-                            $redirectTo = url('/admin/entry/rfdm');
+                            $redirectTo = url('/admin/incoming-entries/finished-products');
                         }
                         /*$ospdetails = ProductInventory::find($ospinvid);
                         $ospdetails = json_decode(json_encode($ospdetails),true);
@@ -202,12 +272,20 @@ class InventoryController extends Controller
         ]);
     }
 
+    /**
+     * COA / internal QC report, saved with a new batch.
+     *
+     * The destination is public_path, not a relative 'InventoryMedias/': a
+     * relative target resolves against the working directory, which is
+     * public/ under a web server but the project root under artisan and in
+     * tests, so the file lands outside the docroot and its link 404s.
+     */
     public function uploadReports($ospinvid,$request){
         $createOSPinv = ProductInventory::find($ospinvid);
         if($request->hasFile('coa')){
             if (Input::file('coa')->isValid()) {
                 $file = Input::file('coa');
-                $destination = 'InventoryMedias/';
+                $destination = public_path('InventoryMedias');
                 $ext= $file->getClientOriginalExtension();
                 $mainFilename = "coa-".uniqid().date('h-i-s').".".$ext;
                 $file->move($destination, $mainFilename);
@@ -217,7 +295,7 @@ class InventoryController extends Controller
         if($request->hasFile('qc_report')){
             if (Input::file('qc_report')->isValid()) {
                 $file = Input::file('qc_report');
-                $destination = 'InventoryMedias/';
+                $destination = public_path('InventoryMedias');
                 $ext= $file->getClientOriginalExtension();
                 $mainFilename = "qc_report-".uniqid().date('h-i-s').".".$ext;
                 $file->move($destination, $mainFilename);
@@ -446,52 +524,133 @@ class InventoryController extends Controller
     }
 
 
-    public function packingMaterials(Request $Request){
-        Session::put('active','inventory-pm'); 
-        if($Request->ajax()){
-            $conditions = array();
-            $data = $Request->input();
-            $querys = PackingSizeInventory::with('addedby')->join('packing_types','packing_types.id','=','packing_size_inventories.packing_type_id')->select('packing_size_inventories.*','packing_types.name');
-            /*if(!empty($data['name'])){
-                $querys = $querys->where('raw_materials.name','like','%'.$data['name'].'%');
-            }
-            if(!empty($data['status'])){
-                $querys = $querys->where('raw_material_inventories.status','like','%'.$data['status'].'%');
-            }*/
-            $iDisplayLength = intval($_REQUEST['length']);
-            $iDisplayStart = intval($_REQUEST['start']);
-            $iDisplayLength = $iDisplayLength < 0 ? $iTotalRecords : $iDisplayLength; 
-            $iTotalRecords = $querys->where($conditions)->count();
-            $querys =  $querys->where($conditions)
-                        ->skip($iDisplayStart)->take($iDisplayLength)
-                        ->OrderBy('packing_size_inventories.id','DESC')
-                        ->get();
-            $sEcho = intval($_REQUEST['draw']);
-            $records = array();
-            $records["data"] = array(); 
-            $end = $iDisplayStart + $iDisplayLength;
-            $end = $end > $iTotalRecords ? $iTotalRecords : $end;
-            $i=$iDisplayStart;
-            $querys=json_decode( json_encode($querys), true);
-            foreach($querys as $packingsizeInv){ 
-                $actionValues ='';
-                $num = ++$i;
-                $records["data"][] = array(  
-                    $num,    
-                    $packingsizeInv['name'],
-                    $packingsizeInv['stock'],
-                    $packingsizeInv['remarks'],
-                    $packingsizeInv['addedby']['name'],
-                    $actionValues
-                );
-            }
-            $records["draw"] = $sEcho;
-            $records["recordsTotal"] = $iTotalRecords;
-            $records["recordsFiltered"] = $iTotalRecords;
-            return response()->json($records);
+    /**
+     * Incoming Packing Materials — the register of packing received.
+     *
+     * A plain paginated Laravel table with its filters in a bar of their
+     * own, like Ready For Dispatch Material. The old DataTable here could
+     * only bind filters inside the thead, which is why it had none: the
+     * one filter cell on the screen was commented out.
+     *
+     * Each row carries the live balance of its packing type beside what
+     * that receipt brought in, because the question asked at this screen
+     * is rarely "what arrived" on its own — it is "what arrived, and what
+     * is left of it now".
+     */
+    public function packingMaterials(Request $Request)
+    {
+        Session::put('active', 'inventory-pm');
+
+        $data = [
+            'name' => $Request->input('name'),
+            'from' => $Request->input('from'),
+            'to'   => $Request->input('to'),
+        ];
+
+        $receipts = PackingSizeInventory::with('addedby')
+            ->join('packing_types', 'packing_types.id', '=', 'packing_size_inventories.packing_type_id')
+            ->select(
+                'packing_size_inventories.*',
+                'packing_types.name',
+                'packing_types.tare_weight',
+                // The type's balance today, not what it was at the time.
+                'packing_types.stock as type_stock'
+            );
+
+        if (!empty($data['name'])) {
+            $receipts = $receipts->where('packing_types.name', 'like', '%' . $data['name'] . '%');
         }
-        $title = "Incoming Packing Materials";
-        return View::make('admin.inventories.pm.pm')->with(compact('title'));
+
+        if (!empty($data['from'])) {
+            $receipts = $receipts->whereDate('packing_size_inventories.incoming_date', '>=', $data['from']);
+        }
+
+        if (!empty($data['to'])) {
+            $receipts = $receipts->whereDate('packing_size_inventories.incoming_date', '<=', $data['to']);
+        }
+
+        /*
+         | By the date on the Received column, not by the order the entries
+         | were typed in — incoming_date is routinely backdated, so sorting
+         | by id made the dates on screen jump about. The id breaks ties.
+         */
+        $receipts = $receipts
+            ->orderBy('packing_size_inventories.incoming_date', 'DESC')
+            ->orderBy('packing_size_inventories.id', 'DESC')
+            ->paginate(25);
+
+        $filtered = !empty($data['name']) || !empty($data['from']) || !empty($data['to']);
+
+        // Summed over everything the filter matched, not just this page.
+        $received = PackingSizeInventory::join('packing_types', 'packing_types.id', '=', 'packing_size_inventories.packing_type_id');
+
+        if (!empty($data['name'])) {
+            $received = $received->where('packing_types.name', 'like', '%' . $data['name'] . '%');
+        }
+        if (!empty($data['from'])) {
+            $received = $received->whereDate('packing_size_inventories.incoming_date', '>=', $data['from']);
+        }
+        if (!empty($data['to'])) {
+            $received = $received->whereDate('packing_size_inventories.incoming_date', '<=', $data['to']);
+        }
+
+        /*
+         | The three figures across the top. Packs received answers to the
+         | filter; what stores hold is the whole floor, filter or no filter,
+         | because a balance of part of the stores is not a balance — and
+         | the two are different questions, so the tile says which is which.
+         */
+        $summary = [
+            'receipts' => $receipts->total(),
+            'received' => (int) $received->sum('packing_size_inventories.stock'),
+            'in_store' => (int) PackingType::where('status', 1)->sum('stock'),
+            'types'    => (int) PackingType::where('status', 1)->where('stock', '>', 0)->count(),
+        ];
+
+        /*
+         | Why each consignment on this page cannot be deleted, worked out in
+         | a fixed number of queries rather than one per row. Absent from the
+         | map means it can be.
+         */
+        $blocked = app(PackingReceiptService::class)->blockedReasons($receipts->getCollection());
+
+        $title = "Packing Material (Incoming Entries)";
+
+        return View::make('admin.inventories.pm.pm')
+            ->with(compact('title', 'receipts', 'data', 'summary', 'filtered', 'blocked'));
+    }
+
+    /**
+     * Delete a consignment of packing material.
+     *
+     * Offered only while nothing has gone out of its packing type since it
+     * arrived; the service re-checks that under a lock, because the button
+     * was drawn from a check made when the page was loaded.
+     */
+    public function deletePackingReceipt($id)
+    {
+        $receipt = PackingSizeInventory::find($id);
+
+        if (!$receipt) {
+            return Redirect::to('admin/incoming-entries/packing-material')
+                ->with('flash_message_error', 'That consignment no longer exists.');
+        }
+
+        $name = (string) PackingType::where('id', $receipt->packing_type_id)->value('name');
+        $qty  = (int) $receipt->stock;
+
+        $reason = app(PackingReceiptService::class)->delete($receipt);
+
+        if ($reason !== null) {
+            return Redirect::to('admin/incoming-entries/packing-material')->with('flash_message_error', $reason);
+        }
+
+        return Redirect::to('admin/incoming-entries/packing-material')->with(
+            'flash_message_success',
+            'Consignment of ' . number_format($qty) . ' packs'
+            . ($name !== '' ? ' of ' . $name : '')
+            . ' has been deleted and the packs taken back out of stores.'
+        );
     }
 
     public function rmSamples($rminvid){
@@ -807,7 +966,7 @@ class InventoryController extends Controller
                     $rminvmedia = new RawMaterialInventoryMedia;
                     $rminvmedia->raw_material_inventory_id = $data['raw_material_inventory_id'];
                     $file = Input::file('media');
-                    $destination = 'InventoryMedias/';
+                    $destination = public_path('InventoryMedias');
                     $ext= $file->getClientOriginalExtension();
                     $mainFilename = "rawmaterial-media-".uniqid().date('h-i-s').".".$ext;
                     $file->move($destination, $mainFilename);
@@ -844,7 +1003,7 @@ class InventoryController extends Controller
                     $rminvmedia = new ProductInventoryMedia;
                     $rminvmedia->product_inventory_id = $data['product_inventory_id'];
                     $file = Input::file('media');
-                    $destination = 'InventoryMedias/';
+                    $destination = public_path('InventoryMedias');
                     $ext= $file->getClientOriginalExtension();
                     $mainFilename = "osp-media-".uniqid().date('h-i-s').".".$ext;
                     $file->move($destination, $mainFilename);

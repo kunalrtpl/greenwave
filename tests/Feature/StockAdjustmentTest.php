@@ -415,13 +415,13 @@ class StockAdjustmentTest extends TestCase
 
         ProductInventory::where('id', $empty->id)->update(['remaining_stock' => 0]);
 
-        $this->actingAs($this->admin)->get('/admin/stock-adjustment')
+        $this->actingAs($this->admin)->get('/admin/stock-adjustment/finished-products')
             ->assertStatus(200)
             ->assertSee('ADJ-LIST-FULL')
             ->assertDontSee('ADJ-LIST-EMPTY');
 
         // An emptied batch is one click away, because its history still matters.
-        $this->actingAs($this->admin)->get('/admin/stock-adjustment?show=all')
+        $this->actingAs($this->admin)->get('/admin/stock-adjustment/finished-products?show=all')
             ->assertStatus(200)
             ->assertSee('ADJ-LIST-EMPTY');
     }
@@ -429,11 +429,19 @@ class StockAdjustmentTest extends TestCase
     /** @test */
     public function the_menu_entry_exists_so_the_screen_can_be_reached_and_granted()
     {
-        $module = DB::table('modules')->where('view_route', 'admin/stock-adjustment')->first();
+        $module = DB::table('modules')
+            ->where('view_route', 'admin/stock-adjustment/finished-products')
+            ->first();
 
         $this->assertNotNull($module, 'the migration registered it');
-        $this->assertEquals(59, $module->parent_id, 'under Working Section');
         $this->assertEquals(1, $module->shown_in_roles, 'and it can be granted on the role screen');
+
+        // Under the Stock Adjustment section, beside its packing half.
+        $parent = DB::table('modules')->where('id', $module->parent_id)->first();
+
+        $this->assertNotNull($parent);
+        $this->assertSame('Stock Adjustment', $parent->name);
+        $this->assertSame('ROOT', $parent->parent_id);
     }
 
     /* ─────────────────────────── Helpers ─────────────────────────── */
@@ -457,7 +465,7 @@ class StockAdjustmentTest extends TestCase
 
     private function writeOff(ProductInventory $batch, $qty, $reason = 'Damaged', $remarks = '')
     {
-        return $this->actingAs($this->admin)->post('/admin/stock-adjustment', [
+        return $this->actingAs($this->admin)->post('/admin/stock-adjustment/finished-products', [
             'batch_ref'       => 'inventory:' . $batch->id,
             'qty'             => $qty,
             'reason'          => $reason,

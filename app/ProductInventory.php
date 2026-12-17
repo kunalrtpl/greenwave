@@ -99,22 +99,55 @@ class ProductInventory extends Model
             $labelId         = isset($data['label_id']) ? $data['label_id'] : 0;
             $labelsConsumed  = isset($data['labels_consumed']) ? $data['labels_consumed'] : 0;
 
+            /*
+             | Whether this entry's packing comes out of our stores.
+             |
+             | Kept on the row rather than inferred from packs_consumed: a
+             | deletion has to know what the entry meant, and "no packs
+             | recorded" and "packing was never ours" lead to different
+             | places — the first is an old entry whose packing predates
+             | the ledger, the second must give nothing back.
+             */
+            $packingConsumption = !empty($data['packing_consumption']) ? 1 : 0;
+
 			$createOSPinv->packing_type_id = $packingTypeId;
             $createOSPinv->no_of_packs = $noOfPacks;
             $createOSPinv->net_fill_size = $netFillSize;
             $createOSPinv->material_fill = $noOfPacks * $netFillSize;
             $createOSPinv->packs_consumed = $packsConsumed;
+            $createOSPinv->packing_consumption = $packingConsumption;
             $createOSPinv->label_id = $labelId;
             $createOSPinv->labels_consumed = $labelsConsumed;
-            if($packingTypeId && $packsConsumed >0){
-                PackingType::where('id',$packingTypeId)->decrement('stock',$packsConsumed);
-            }
+            /*
+             | The packing this batch arrived in leaves stores with it. Moved
+             | through App\Services\PackingStockService so the bags can be
+             | accounted for the same way the material is: a debit line
+             | naming the batch that used them.
+             |
+             | The reference is set after save() below, because the batch has
+             | no id yet at this point.
+             */
             if($labelId && $labelsConsumed >0){
                 Label::where('id',$labelId)->decrement('stock',$labelsConsumed);
             }
 		}
 		$createOSPinv->save();
 		$ospinvid = $createOSPinv->id;
+
+		if($data['type']=="RFDM" && $createOSPinv->packing_consumption
+			&& !empty($createOSPinv->packing_type_id) && $createOSPinv->packs_consumed > 0){
+			\App\Services\PackingStockService::debit($createOSPinv->packing_type_id, $createOSPinv->packs_consumed, [
+				'source'         => \App\Services\PackingStockService::SOURCE_FINISHED_PRODUCT,
+				'reference'      => $createOSPinv,
+				'reference_no'   => $createOSPinv->supplier_batch_no,
+				'notes'          => ProductInventory::qty($createOSPinv->stock) . ' Kg in '
+					. $createOSPinv->packs_consumed . ' packs of '
+					. ProductInventory::qty($createOSPinv->net_fill_size) . ' Kg',
+				// The entry is the record of what physically arrived; a
+				// packing count that has drifted must not block it.
+				'allow_negative' => true,
+			]);
+		}
 		if($data['type']=="SRM"){
 			$historyData['product_inventory_id'] = $ospinvid;
 			$historyData['status'] = 'Incoming Material';
@@ -138,6 +171,17 @@ class ProductInventory extends Model
     }
 
     /* ───────────────────────── RFD batches ───────────────────────── */
+
+    /**
+     * The packing this batch was received in.
+     *
+     * Nullable: Add Incoming Material began recording it partway through,
+     * so batches older than that have no packing type against them.
+     */
+    public function packingType()
+    {
+        return $this->belongsTo(\App\PackingType::class, 'packing_type_id');
+    }
 
     public function scopeRfd($query)
     {

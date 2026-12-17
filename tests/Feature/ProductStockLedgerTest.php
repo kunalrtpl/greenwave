@@ -33,6 +33,9 @@ class ProductStockLedgerTest extends TestCase
     /** @var \App\Product */
     private $product;
 
+    /** @var \App\PackingType|null made once per test, on first use */
+    private $packingType;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -41,6 +44,13 @@ class ProductStockLedgerTest extends TestCase
         $this->product = Product::where('status', 1)->firstOrFail();
     }
 
+    /**
+     * A finished-product entry as the form posts it.
+     *
+     * Packing is mandatory on this screen — the entry has to say what the
+     * material is actually in, and packs × fill has to come to the qty — so
+     * the default payload carries a packing that adds up to 500 Kg.
+     */
     private function submit(array $overrides = [])
     {
         $payload = array_merge([
@@ -52,11 +62,44 @@ class ProductStockLedgerTest extends TestCase
             'remarks'           => 'Received at plant gate',
         ], $overrides);
 
+        // Packing is worked out from whatever qty the test asked for, so a
+        // test that overrides the qty does not have to think about it: one
+        // pack holding the lot always adds up. A test that cares about the
+        // packing overrides these itself.
+        if (($payload['type'] ?? null) === 'RFDM' && !array_key_exists('final_packing_type', $overrides)) {
+            $payload += [
+                'final_packing_type'  => $this->packing()->id,
+                'final_no_of_packs'   => 1,
+                'final_net_fill_size' => $payload['stock'],
+                'packs_consumed'      => 1,
+            ];
+        }
+
         return [$payload, $this->actingAs($this->admin)
             ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
             ->post('/admin/add-incoming-material', $payload)];
     }
 
+
+    /** A packing type of this test's own, with plenty in stores. */
+    private function packing()
+    {
+        if ($this->packingType) {
+            return $this->packingType;
+        }
+
+        $type = new \App\PackingType();
+        $type->name               = 'Ledger Test Pack ' . uniqid();
+        $type->tare_weight        = 0;
+        $type->price              = 0;
+        $type->stock              = 10000;
+        $type->lab_sample         = 0;
+        $type->additional_packing = 0;
+        $type->status             = 1;
+        $type->save();
+
+        return $this->packingType = $type;
+    }
 
     /* ──────────── What a batch is allowed to be used for ──────────── */
 
@@ -185,7 +228,7 @@ class ProductStockLedgerTest extends TestCase
     }
 
     /** @test */
-    public function the_packing_and_attachment_section_is_hidden_for_rfd()
+    public function the_rfd_form_asks_for_documents_and_packing()
     {
         $html = $this->actingAs($this->admin)
             ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
@@ -196,16 +239,22 @@ class ProductStockLedgerTest extends TestCase
         $this->assertContains('name="product_id"', $html);
         $this->assertContains('name="supplier_batch_no"', $html);
 
-        // … but the commented-out block renders nothing at all.
-        $this->assertNotContains('PACKING DETAILS', $html);
-        $this->assertNotContains('name="final_packing_type"', $html);
-        $this->assertNotContains('name="packs_consumed"', $html);
-        $this->assertNotContains('name="coa"', $html);
-        $this->assertNotContains('name="qc_report"', $html);
+        // … and takes the two documents, both optional.
+        $this->assertContains('name="coa"', $html);
+        $this->assertContains('name="qc_report"', $html);
+
+        // … and asks which packing it came in, with the sum that proves it.
+        $this->assertContains('name="final_packing_type"', $html);
+        $this->assertContains('name="final_no_of_packs"', $html);
+        $this->assertContains('name="final_net_fill_size"', $html);
+        $this->assertContains('name="packs_consumed"', $html);
+
+        // The label section stays commented out; only packing came back.
+        $this->assertNotContains('name="labels_consumed"', $html);
     }
 
     /** @test */
-    public function an_rfd_entry_saves_without_the_packing_section()
+    public function an_rfd_entry_saves_with_its_packing_section()
     {
         list($payload, $response) = $this->submit();
 
@@ -215,7 +264,13 @@ class ProductStockLedgerTest extends TestCase
 
         $this->assertSame('RFDM', $entry->type);
         $this->assertEquals(500, $entry->stock);
-        $this->assertEquals(0, $entry->packs_consumed);
+
+        // One pack holding the lot — what the helper posts by default.
+        $this->assertEquals(1, $entry->packs_consumed);
+        $this->assertEquals(500, $entry->net_fill_size);
+        $this->assertEquals(500, $entry->material_fill);
+
+        // Labels are still out of the form, so nothing was consumed there.
         $this->assertEquals(0, $entry->labels_consumed);
     }
 

@@ -39,6 +39,9 @@ class ProductInventoryBatchSource implements ProductBatchSource
         }
 
         return ProductInventory::rfd()->withStock()
+            // Loaded up front: a product with twenty batches would
+            // otherwise ask for the packing type twenty times.
+            ->with('packingType')
             ->whereIn('product_id', $productIds)
             // Oldest first, so the oldest batch empties before a newer one opens.
             ->orderBy('incoming_date', 'ASC')
@@ -71,7 +74,7 @@ class ProductInventoryBatchSource implements ProductBatchSource
 
         $batches = [];
 
-        foreach ($query->get() as $row) {
+        foreach ($query->with('packingType')->get() as $row) {
             // Only RFD material is dispatchable; anything else is not a batch
             // this source owns, and is left out so it reads as "not found".
             if ($row->type === ProductInventory::TYPE_RFD) {
@@ -100,6 +103,49 @@ class ProductInventoryBatchSource implements ProductBatchSource
                 'sample'         => (bool) $row->used_in_sample,
                 'dispatch_order' => (bool) $row->used_in_dispatch_order,
             ],
+            'packing'       => $this->packing($row),
         ]);
+    }
+
+    /**
+     * How this batch is packed, or null when the row does not say.
+     *
+     * Add Incoming Material began recording the packing type, the pack
+     * count and the fill per pack partway through; every batch received
+     * before that has the columns empty or zero. Those return null, so a
+     * screen leaves the packing block out altogether rather than drawing
+     * "— packs of — Kg" against an old batch.
+     *
+     * net_fill_size is what was actually put in each pack, which is not
+     * always the packing type's nominal size — a 50 kg bag filled to 100
+     * is unusual but it is what the desk entered, and the desk's figure is
+     * the one the storeman will find on the floor.
+     */
+    private function packing(ProductInventory $row)
+    {
+        $type  = $row->packing_type_id ? optional($row->packingType)->name : null;
+        $packs = (int) $row->no_of_packs;
+        $size  = round((float) $row->net_fill_size, 3);
+
+        if (!$type && $packs <= 0 && $size <= 0) {
+            return null;
+        }
+
+        $parts = [];
+
+        if ($size > 0) {
+            $parts[] = ProductInventory::qty($size) . ' Kg per pack';
+        }
+
+        if ($packs > 0) {
+            $parts[] = $packs . ' ' . ($packs === 1 ? 'pack' : 'packs') . ' received';
+        }
+
+        return [
+            'type'      => $type,
+            'packs'     => $packs ?: null,
+            'pack_size' => $size ?: null,
+            'label'     => implode(' · ', $parts),
+        ];
     }
 }

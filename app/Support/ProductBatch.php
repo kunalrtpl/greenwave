@@ -27,6 +27,20 @@ class ProductBatch
     public $receivedOn;
 
     /**
+     * How the batch is physically packed, or null when nothing is recorded.
+     *
+     * ['type' => name, 'packs' => int, 'pack_size' => float, 'label' => str]
+     *
+     * A source fills this only if its book keeps it. Batches received
+     * before packing was recorded against them — and any source with no
+     * such notion — leave it null, and a screen showing it leaves the
+     * block out rather than drawing empty fields.
+     *
+     * @var array|null
+     */
+    public $packing;
+
+    /**
      * What this batch may be used for, by route: ['sample' => bool, ...].
      *
      * A source says so only if its book records it. Anything a source does
@@ -47,6 +61,7 @@ class ProductBatch
         $this->remainingQty = round((float) $attributes['remaining_qty'], 3);
         $this->receivedOn   = isset($attributes['received_on']) ? $attributes['received_on'] : null;
         $this->allowedFor   = isset($attributes['allowed_for']) ? $attributes['allowed_for'] : [];
+        $this->packing      = isset($attributes['packing']) ? $attributes['packing'] : null;
     }
 
     /**
@@ -118,6 +133,7 @@ class ProductBatch
             'source'        => $this->source->key(),
             'source_label'  => $this->source->label(),
             'label'         => $this->label(),
+            'packing'       => $this->packing,
         ];
     }
 }

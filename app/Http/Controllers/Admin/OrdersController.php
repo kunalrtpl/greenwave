@@ -409,11 +409,22 @@ class OrdersController extends Controller
                     . ($statusNote ? '<div class="do-sub">'.$statusNote.'</div>' : '');
 
                 if($dealerpo['orderitems']){
+                    /*
+                     | Once an order is done, what the desk asks of this table
+                     | stops being "how much is left" and becomes "which
+                     | invoice carried it out". So a completed order grows a
+                     | column leading to that, and an open one does not — a
+                     | button that opens an empty popup is worse than no
+                     | button.
+                     */
+                    $isDone = in_array($dealerpo['po_status'], ['executed', 'completed'], true);
+
                     $products =  '<table class="do-lines">
                                     <tr>
                                         <th>Product</th>
                                         <th class="num">Ordered</th>
-                                        <th class="num">Pending</th>
+                                        <th class="num">Pending</th>'
+                                        . ($isDone ? '<th class="num">Invoice</th>' : '') . '
                                     </tr>';
                     $totalOrdered = 0;
                     $totalPending = 0;
@@ -463,11 +474,26 @@ class OrdersController extends Controller
                             ? '<span class="sdx-chip ok">Done</span>'
                             : '<span class="do-qty pending">'.$pending_qty.' <span class="do-unit">Kg</span></span>';
 
+                        // Offered only where there is something to show: a
+                        // line can be on a completed order and still have
+                        // been adjusted or cancelled rather than sent.
+                        $invoiceCell = '';
+
+                        if($isDone){
+                            $invoiceCell = count($orderitem['sale_invoice_items'])
+                                ? '<td class="num"><a href="javascript:;" class="do-inv DoInvoices"'
+                                    . ' data-id="'.$orderitem['id'].'"'
+                                    . ' title="Sale invoice details for '.e($orderitem['product']['product_name']).'">'
+                                    . '<i class="fa fa-file-text-o"></i> View</a></td>'
+                                : '<td class="num"><span class="do-sub">&mdash;</span></td>';
+                        }
+
                         $products .= '<tr class="body-row">
                                         <td><div class="do-name">'.e($orderitem['product']['product_name']).'</div>'
                                             . ($item_action ? '<div style="margin-top:3px">'.$item_action.'</div>' : '') . '</td>
                                         <td class="num"><span class="do-qty muted">'.$orderitem['actual_qty'].' <span class="do-unit">Kg</span></span></td>
-                                        <td class="num">'.$pendingCell.'</td>
+                                        <td class="num">'.$pendingCell.'</td>'
+                                        . $invoiceCell . '
                                     </tr>';
                     }
 
@@ -475,7 +501,8 @@ class OrdersController extends Controller
                         $products .= '<tr class="total">
                                         <td>Total</td>
                                         <td class="num"><span class="do-qty">'.ProductInventory::qty($totalOrdered).' <span class="do-unit">Kg</span></span></td>
-                                        <td class="num"><span class="do-qty'.($totalPending > 0 ? ' pending' : '').'">'.ProductInventory::qty($totalPending).' <span class="do-unit">Kg</span></span></td>
+                                        <td class="num"><span class="do-qty'.($totalPending > 0 ? ' pending' : '').'">'.ProductInventory::qty($totalPending).' <span class="do-unit">Kg</span></span></td>'
+                                        . ($isDone ? '<td></td>' : '') . '
                                       </tr>';
                     }
 
@@ -508,6 +535,101 @@ class OrdersController extends Controller
         }
         $title = "Dealer Orders";
         return View::make('admin.orders.dealer-orders')->with(compact('title'));
+    }
+
+    /**
+     * The sale invoices that fulfilled one line of a purchase order.
+     *
+     * Asked for from the Products table on Dealer Orders once an order is
+     * completed: which invoice carried this product out, on what date, by
+     * which transporter and under which LR.
+     *
+     * A line is usually sent in more than one go, so this is a list. The
+     * batch and the quantity ride along with it — the invoice number alone
+     * does not answer "and how much of it went on that one", which is the
+     * next thing anybody asks.
+     */
+    public function dealerOrderInvoices($orderItemId)
+    {
+        $item = PurchaseOrderItem::with('product')->find($orderItemId);
+
+        if (!$item) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'That order line no longer exists.',
+            ], 404);
+        }
+
+        $rows = DB::table('sale_invoice_items as sii')
+            ->join('sale_invoices as si', 'si.id', '=', 'sii.sale_invoice_id')
+            ->where('sii.purchase_order_item_id', $item->id)
+            ->orderBy('si.dispatch_date')
+            ->orderBy('si.id')
+            ->select(
+                'si.id as invoice_id',
+                'si.dealer_invoice_no',
+                'si.sale_invoice_date',
+                'si.lr_no',
+                'si.dispatch_date',
+                'si.transport_name',
+                'si.do_ref_no',
+                'sii.qty',
+                'sii.batch_no'
+            )
+            ->get();
+
+        $invoices = [];
+        $total    = 0;
+
+        foreach ($rows as $row) {
+            $total += (float) $row->qty;
+
+            $invoices[] = [
+                'invoice_no'   => $this->orBlank($row->dealer_invoice_no),
+                'invoice_date' => $this->showDate($row->sale_invoice_date),
+                'lr_no'        => $this->orBlank($row->lr_no),
+                'dispatch_date'=> $this->showDate($row->dispatch_date),
+                'transport'    => $this->orBlank($row->transport_name),
+                'do_ref_no'    => $this->orBlank($row->do_ref_no),
+                'batch_no'     => $this->orBlank($row->batch_no),
+                'qty'          => ProductInventory::qty($row->qty),
+                // A line can be dispatched before it is billed, so the
+                // popup says which of the two this row is rather than
+                // showing an empty invoice number and leaving it at that.
+                'billed'       => trim((string) $row->dealer_invoice_no) !== '',
+            ];
+        }
+
+        return response()->json([
+            'status'   => true,
+            'product'  => $item->product ? $item->product->product_name : 'Product',
+            'code'     => $item->product ? $item->product->product_code : '',
+            'ordered'  => ProductInventory::qty($item->actual_qty),
+            'sent'     => ProductInventory::qty($total),
+            'invoices' => $invoices,
+        ]);
+    }
+
+    /** A value, or null when the column is holding an empty string. */
+    private function orBlank($value)
+    {
+        $value = trim((string) $value);
+
+        return $value !== '' ? $value : null;
+    }
+
+    /** A date, or null for the zero dates this schema is full of. */
+    private function showDate($value)
+    {
+        if (empty($value) || $value == '0000-00-00' || $value == '0000-00-00 00:00:00') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value)->format('d M Y');
+        } catch (\Exception $e) {
+            return null;
+        }
     }
 
     public function dealerPurchaseOrderDetail($id){
@@ -1138,6 +1260,84 @@ class OrdersController extends Controller
         ]);
     }
 
+    /**
+     * The COA of every batch that went out on these invoices.
+     *
+     * A dispatch covers whatever is on the lorry, so this gathers the
+     * certificates for all of it — one per batch, never the same file
+     * twice when two lines came out of the same drum.
+     *
+     * Only lines that name a batch by reference can contribute one. A line
+     * carrying a typed batch number and nothing else points at no row, so
+     * there is no certificate to find; and a batch whose COA was never
+     * uploaded simply has none. Neither is an error — the paperwork
+     * routinely lags the material — so the email goes either way.
+     *
+     * @param  array $saleInvoiceIds
+     * @return array [['path' => ..., 'as' => 'COA-1001.pdf', 'batch_no' => '1001'], ...]
+     */
+    private function dispatchCoas(array $saleInvoiceIds)
+    {
+        $refs = SaleInvoiceItem::whereIn('sale_invoice_id', $saleInvoiceIds)
+            ->whereNotNull('batch_ref')
+            ->where('batch_ref', '!=', '')
+            ->distinct()
+            ->pluck('batch_ref')
+            ->all();
+
+        if (!$refs) {
+            return [];
+        }
+
+        // Only the inventory book holds certificates today. Parsed rather
+        // than assumed, so a reference from another source is skipped
+        // instead of being read as an id into the wrong table.
+        $ids = [];
+
+        foreach ($refs as $ref) {
+            $parsed = \App\Services\ProductBatchService::parse($ref);
+
+            if ($parsed && $parsed['source'] === 'inventory') {
+                $ids[] = $parsed['id'];
+            }
+        }
+
+        if (!$ids) {
+            return [];
+        }
+
+        $attachments = [];
+        $seen        = [];
+
+        $batches = ProductInventory::whereIn('id', $ids)
+            ->where('coa', '!=', '')
+            ->whereNotNull('coa')
+            ->get(['id', 'coa', 'supplier_batch_no']);
+
+        foreach ($batches as $batch) {
+            $path = public_path('InventoryMedias/' . $batch->coa);
+
+            // The same drum can appear on two lines; the dealer wants one copy.
+            if (isset($seen[$batch->coa]) || !file_exists($path)) {
+                continue;
+            }
+
+            $seen[$batch->coa] = true;
+
+            $extension = pathinfo($batch->coa, PATHINFO_EXTENSION);
+
+            $attachments[] = [
+                'path'     => $path,
+                // Named for the batch, because "coa-6b1142e0f-04-17.pdf"
+                // tells the reader nothing.
+                'as'       => 'COA-' . $batch->supplier_batch_no . ($extension ? '.' . $extension : ''),
+                'batch_no' => $batch->supplier_batch_no,
+            ];
+        }
+
+        return $attachments;
+    }
+
     /** The first message out of a validation failure, for a flash or a toast. */
     private function firstError(ValidationException $e){
         foreach($e->errors() as $messages){
@@ -1737,23 +1937,33 @@ class OrdersController extends Controller
                 ->with('flash_message_error', 'You have selected different invoice numbers. Please update one invoice number at once');
         }
 
-        // ── Eager load to avoid N+1 ──────────────────────────────────────
+        /*
+         | Every line, not just the first.
+         |
+         | This used to load `item`, a hasOne, and key the detail lookup by
+         | sale_invoice_id — so an invoice carrying more than one line (and
+         | they do: some carry seven) put exactly one of them in the email
+         | and silently dropped the rest. One dispatch covers several
+         | products, which is the whole reason the email lists them.
+         */
         $loadedInvoices = SaleInvoice::with([
-            'item.productinfo',           // productinfo loads productpacking internally
+            'invoice_items.productinfo',  // productinfo loads productpacking internally
             'purchase_order.dealer',
         ])->whereIn('id', $saleInvoiceIds)->get();
 
         // ── Load batch_no + packing_size in one query ────────────────────
-        // Joins sale_invoice_items → purchase_order_items → packing_sizes
-        // Keyed by sale_invoice_id for O(1) lookup inside the loop
+        // Joins sale_invoice_items → purchase_order_items → packing_sizes.
+        // Keyed by the LINE's id, so every line finds its own row.
+        // A left join on packing_sizes, because a line whose PO item has no
+        // packing size still belongs in the email — without it the line
+        // vanished from the list entirely.
         $itemDetails = DB::table('sale_invoice_items as sii')
-            ->join('purchase_order_items as poi', 'poi.id', '=', 'sii.purchase_order_item_id')
-            ->join('packing_sizes as ps', 'ps.id', '=', 'poi.packing_size_id')
+            ->leftJoin('purchase_order_items as poi', 'poi.id', '=', 'sii.purchase_order_item_id')
+            ->leftJoin('packing_sizes as ps', 'ps.id', '=', 'poi.packing_size_id')
             ->whereIn('sii.sale_invoice_id', $saleInvoiceIds)
-            ->select('sii.sale_invoice_id', 'sii.batch_no', 'ps.size as packing_size')
+            ->select('sii.id', 'sii.sale_invoice_id', 'sii.batch_no', 'ps.size as packing_size')
             ->get()
-            ->keyBy('sale_invoice_id')
-            ->toArray();
+            ->keyBy('id');
 
         // ── Batch update collectors ──────────────────────────────────────
         $dealerProductUpdates   = []; // [dealer_id][product_id] => qty
@@ -1779,61 +1989,66 @@ class OrdersController extends Controller
             if (!empty($poinfo->dealer_id)) {
 
                 // ── Dealer order ─────────────────────────────────────────
-                if ($poinfo->trader_po == 0) {
-                    $pid = $saleInvoice->item->product_id;
-                    $did = $saleInvoice->dealer_id;
-                    $dealerProductUpdates[$did][$pid] = ($dealerProductUpdates[$did][$pid] ?? 0)
-                        + $saleInvoice->item->qty;
-                }
-
-                // ── Collect for email ─────────────────────────────────────
                 $isDealerOrder    = true;
                 $dispatchedDealer = $poinfo->dealer;
                 $dispatchedPo     = $poinfo;
 
-                $productId   = $saleInvoice->item->product_id;
-                $qty         = $saleInvoice->item->qty;
-                $detail      = $itemDetails[$saleInvoice->id] ?? null;
-                $batchNo     = $detail->batch_no ?? null;
-                $packingSize = $detail->packing_size ?? null;
+                foreach ($saleInvoice->invoice_items as $line) {
 
-                // Initialise product group on first encounter
-                if (!isset($dispatchedItemsMap[$productId])) {
-                    $dispatchedItemsMap[$productId] = [
-                        'product_name' => $saleInvoice->item->productinfo->product_name ?? '—',
-                        'product_code' => $saleInvoice->item->productinfo->product_code ?? '',
-                        'total_qty'    => 0,
-                        'total_packs'  => 0,
-                        'rows'         => [],
+                    if ($poinfo->trader_po == 0) {
+                        $pid = $line->product_id;
+                        $did = $saleInvoice->dealer_id;
+                        $dealerProductUpdates[$did][$pid] = ($dealerProductUpdates[$did][$pid] ?? 0)
+                            + $line->qty;
+                    }
+
+                    // ── Collect for email ─────────────────────────────────
+                    $productId   = $line->product_id;
+                    $qty         = $line->qty;
+                    $detail      = $itemDetails[$line->id] ?? null;
+                    $batchNo     = $detail->batch_no ?? null;
+                    $packingSize = $detail->packing_size ?? null;
+
+                    // Initialise product group on first encounter
+                    if (!isset($dispatchedItemsMap[$productId])) {
+                        $dispatchedItemsMap[$productId] = [
+                            'product_name' => $line->productinfo->product_name ?? '—',
+                            'product_code' => $line->productinfo->product_code ?? '',
+                            'total_qty'    => 0,
+                            'total_packs'  => 0,
+                            'rows'         => [],
+                        ];
+                    }
+
+                    // Calculate packs for this row
+                    $packs = ($packingSize && $packingSize > 0)
+                        ? ($qty / $packingSize)
+                        : null;
+
+                    $dispatchedItemsMap[$productId]['total_qty']   += $qty;
+                    $dispatchedItemsMap[$productId]['total_packs'] += ($packs ?? 0);
+
+                    $dispatchedItemsMap[$productId]['rows'][] = [
+                        'po_ref_no'    => $poinfo->po_ref_no_string ?? '—',
+                        'po_date'      => !empty($poinfo->po_date)
+                                              ? \Carbon\Carbon::parse($poinfo->po_date)->format('d/m/Y')
+                                              : \Carbon\Carbon::parse($poinfo->created_at)->format('d/m/Y'),
+                        'qty'          => $qty,
+                        'batch_no'     => $batchNo,
+                        'packing_size' => $packingSize,
+                        'packs'        => $packs,
                     ];
                 }
-
-                // Calculate packs for this row
-                $packs = ($packingSize && $packingSize > 0)
-                    ? ($qty / $packingSize)
-                    : null;
-
-                $dispatchedItemsMap[$productId]['total_qty']   += $qty;
-                $dispatchedItemsMap[$productId]['total_packs'] += ($packs ?? 0);
-
-                $dispatchedItemsMap[$productId]['rows'][] = [
-                    'po_ref_no'    => $poinfo->po_ref_no_string ?? '—',
-                    'po_date'      => !empty($poinfo->po_date)
-                                          ? \Carbon\Carbon::parse($poinfo->po_date)->format('d/m/Y')
-                                          : \Carbon\Carbon::parse($poinfo->created_at)->format('d/m/Y'),
-                    'qty'          => $qty,
-                    'batch_no'     => $batchNo,
-                    'packing_size' => $packingSize,
-                    'packs'        => $packs,
-                ];
 
             } else {
 
                 // ── Customer order — no email, just update stock ──────────
-                $pid = $saleInvoice->item->product_id;
-                $cid = $saleInvoice->customer_id;
-                $customerProductUpdates[$cid][$pid] = ($customerProductUpdates[$cid][$pid] ?? 0)
-                    + $saleInvoice->item->qty;
+                foreach ($saleInvoice->invoice_items as $line) {
+                    $pid = $line->product_id;
+                    $cid = $saleInvoice->customer_id;
+                    $customerProductUpdates[$cid][$pid] = ($customerProductUpdates[$cid][$pid] ?? 0)
+                        + $line->qty;
+                }
             }
         }
 
@@ -1877,6 +2092,19 @@ class OrdersController extends Controller
             $ccEmails   = getDealerLinkedEmployeeEmails($dispatchedPo->dealer_id, $logContext);
             \Log::info("{$logContext}: recipients", ['to' => $emails, 'cc' => $ccEmails]);
 
+            /*
+             | The COA of every batch on this dispatch, attached.
+             |
+             | One dispatch can carry several products and several batches,
+             | so this is a list, not a file: the dealer gets the certificate
+             | for each batch that actually went out, named after the batch
+             | rather than after the file on disk.
+             */
+            $coas = $this->dispatchCoas($saleInvoiceIds);
+
+            \Log::info("{$logContext}: COAs", ['count' => count($coas),
+                'batches' => array_column($coas, 'batch_no')]);
+
             \App\Services\EmailService::send(
                 'po_dealer_dispatched',
                 [
@@ -1887,6 +2115,8 @@ class OrdersController extends Controller
                     'lr_no'            => $data['lr_no'],
                     'dispatch_date'    => \Carbon\Carbon::parse($data['dispatch_date'])->format('d M Y'),
                     'dispatched_by'    => auth()->user()->name,
+                    'coa_batches'      => array_column($coas, 'batch_no'),
+                    '_attachments'     => $coas,
                 ],
                 $emails,
                 $ccEmails
