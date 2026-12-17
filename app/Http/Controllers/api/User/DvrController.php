@@ -267,6 +267,52 @@ class DvrController extends Controller
         );
     }
 
+    /**
+     * On Site / Off Site DVR counts for one month, from `visit_recorded`.
+     * POST /api/executive/v2/dvr/visit-recorded-count
+     * Body: month, year (both optional, default to the current month/year),
+     *       employee_id (optional, defaults to the logged-in user — same as v2/dvrs).
+     */
+    public function visitRecordedCount(Request $request)
+    {
+        if (!$this->resp['status'] || !isset($this->resp['user'])) {
+            return response()->json(apiErrorResponse('Unauthorized'), 401);
+        }
+
+        $month = $request->filled('month') ? (int) $request->input('month') : now()->month;
+        $year  = $request->filled('year')  ? (int) $request->input('year')  : now()->year;
+
+        if ($month < 1 || $month > 12 || $year < 2000) {
+            return response()->json(apiErrorResponse('Invalid month or year'), 422);
+        }
+
+        $userId = $request->filled('employee_id')
+            ? $request->input('employee_id')
+            : $this->resp['user']['id'];
+
+        $counts = UserDvr::where('user_id', $userId)
+            ->whereMonth('dvr_date', $month)
+            ->whereYear('dvr_date', $year)
+            ->whereIn('visit_recorded', ['On Site', 'Off Site'])
+            ->select('visit_recorded', DB::raw('COUNT(*) as total'))
+            ->groupBy('visit_recorded')
+            ->pluck('total', 'visit_recorded');
+
+        $onSite  = (int) ($counts['On Site'] ?? 0);
+        $offSite = (int) ($counts['Off Site'] ?? 0);
+
+        return response()->json(
+            apiSuccessResponse('Visit recorded count fetched', [
+                'month'    => $month,
+                'year'     => $year,
+                'on_site'  => $onSite,
+                'off_site' => $offSite,
+                'total'    => $onSite + $offSite,
+            ]),
+            200
+        );
+    }
+
 
     /**
      * 2️⃣ ADD / EDIT DVR (COMMON)

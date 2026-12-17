@@ -437,6 +437,10 @@ Route::namespace('api')->middleware(['api.log'])->group(function () {
 
 			    Route::get('dvr/latest', 'DvrController@latestDvr');
 
+			    // On Site / Off Site counts (visit_recorded) for a month.
+			    // month & year optional — default to the current month/year.
+			    Route::post('dvr/visit-recorded-count', 'DvrController@visitRecordedCount');
+
 			    Route::post('trials/by-days', 'DvrController@trialsByDays');
 
 			    Route::post('dvr/trial/link', 'DvrController@linkTrial');
