@@ -308,6 +308,7 @@ class DvrController extends Controller
                 'on_site'  => $onSite,
                 'off_site' => $offSite,
                 'total'    => $onSite + $offSite,
+                'max_post_visits'    => 4,
             ]),
             200
         );
