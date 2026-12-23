@@ -27,7 +27,8 @@ Route::get('/privacy-policy', function () {
 Route::get('data-safety', function () {
     return view('data-safety');
 });
-Auth::routes();
+// Public registration is disabled: employees are created only from the admin panel.
+Auth::routes(['register' => false]);
 Route::prefix('/admin')->namespace('Admin')->group(function(){
   //All the admin routes will be defined here...
 	Route::match(['get','post'],'/email','AdminController@emaillogin');
