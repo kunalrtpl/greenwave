@@ -115,6 +115,9 @@
   .in  { color:#2f6f4b; font-weight:bold; font-size:9.5px; }
   .out { color:#b93636; font-weight:bold; font-size:9.5px; }
   .bal { font-weight:bold; color:#14241c; font-size:9.5px; }
+  .u { font-size:7px; color:#8a9a92; font-weight:normal; }
+  .ui { font-size:7px; color:#6f9e82; font-weight:normal; }
+  .uo { font-size:7px; color:#c08a8a; font-weight:normal; }
   .dash { color:#c8d2cd; }
 
   /* Opening, closing and the totals line. */
@@ -239,7 +242,7 @@
         @if(count($report['opening']['batches']))
             <table class="bch">
               @foreach($report['opening']['batches'] as $batch => $qty)
-                <tr><td class="bn">{{ $batch }}</td><td class="bq">{{ $kg($qty) }}</td></tr>
+                <tr><td class="bn">{{ $batch }}</td><td class="bq">{{ $kg($qty) }} Kg</td></tr>
               @endforeach
             </table>
         @else
@@ -248,7 +251,7 @@
       </td>
       <td class="num dash">&mdash;</td>
       <td class="num dash">&mdash;</td>
-      <td class="num bal">{{ $kg($report['opening']['total']) }}</td>
+      <td class="num bal">{{ $kg($report['opening']['total']) }} <span class="u">Kg</span></td>
     </tr>
 
     @foreach($report['events'] as $i => $event)
@@ -276,14 +279,14 @@
             @foreach($event['batches'] as $batch => $qty)
               <tr>
                 <td class="bn">{{ $batch }}</td>
-                <td class="bq">{{ $event['out'] > 0 ? '-' : '+' }}{{ $kg($qty) }}</td>
+                <td class="bq">{{ $event['out'] > 0 ? '-' : '+' }}{{ $kg($qty) }} Kg</td>
               </tr>
             @endforeach
           </table>
         </td>
-        <td class="num">@if($event['in'] > 0)<span class="in">{{ $kg($event['in']) }}</span>@else<span class="dash">&mdash;</span>@endif</td>
-        <td class="num">@if($event['out'] > 0)<span class="out">{{ $kg($event['out']) }}</span>@else<span class="dash">&mdash;</span>@endif</td>
-        <td class="num bal">{{ $kg($event['balance']) }}</td>
+        <td class="num">@if($event['in'] > 0)<span class="in">{{ $kg($event['in']) }}</span> <span class="ui">Kg</span>@else<span class="dash">&mdash;</span>@endif</td>
+        <td class="num">@if($event['out'] > 0)<span class="out">{{ $kg($event['out']) }}</span> <span class="uo">Kg</span>@else<span class="dash">&mdash;</span>@endif</td>
+        <td class="num bal">{{ $kg($event['balance']) }} <span class="u">Kg</span></td>
       </tr>
     @endforeach
 
@@ -299,8 +302,8 @@
       <td></td>
       <td>Total movement in this period</td>
       <td></td>
-      <td class="num"><span class="tot-fig">{{ $kg($report['total_in']) }}</span></td>
-      <td class="num"><span class="tot-fig">{{ $kg($report['total_out']) }}</span></td>
+      <td class="num"><span class="tot-fig">{{ $kg($report['total_in']) }}</span> <span class="u">Kg</span></td>
+      <td class="num"><span class="tot-fig">{{ $kg($report['total_out']) }}</span> <span class="u">Kg</span></td>
       <td class="num">&nbsp;</td>
     </tr>
 
@@ -316,7 +319,7 @@
         @if(count($report['closing']['batches']))
             <table class="bch">
               @foreach($report['closing']['batches'] as $batch => $qty)
-                <tr><td class="bn">{{ $batch }}</td><td class="bq">{{ $kg($qty) }}</td></tr>
+                <tr><td class="bn">{{ $batch }}</td><td class="bq">{{ $kg($qty) }} Kg</td></tr>
               @endforeach
             </table>
         @else
@@ -325,7 +328,7 @@
       </td>
       <td class="num dash">&mdash;</td>
       <td class="num dash">&mdash;</td>
-      <td class="num bal">{{ $kg($report['closing']['total']) }}</td>
+      <td class="num bal">{{ $kg($report['closing']['total']) }} <span class="u">Kg</span></td>
     </tr>
 
   </tbody>
@@ -350,7 +353,7 @@
       @foreach($report['closing']['batches'] as $batch => $qty)
         <tr>
           <td class="bn">{{ $batch }}</td>
-          <td class="num">{{ $kg($qty) }}</td>
+          <td class="num">{{ $kg($qty) }} <span class="u">Kg</span></td>
           <td class="num">
             {{ $report['closing']['total'] > 0
                 ? number_format(($qty / $report['closing']['total']) * 100, 1) . '%'
@@ -360,7 +363,7 @@
       @endforeach
       <tr class="tot">
         <td>Total</td>
-        <td class="num">{{ $kg($report['closing']['total']) }}</td>
+        <td class="num">{{ $kg($report['closing']['total']) }} <span class="u">Kg</span></td>
         <td class="num">100%</td>
       </tr>
     </tbody>

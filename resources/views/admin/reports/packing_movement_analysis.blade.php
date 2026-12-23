@@ -43,6 +43,13 @@
 #pmaPage .pma-note{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.45}
 #pmaPage .pma-by{font-size:11px;color:#b6c0ba;margin-top:2px}
 
+/* The unit on every figure, not only in the column head — the same as
+   the finished-product register next door. */
+#pmaPage .pma-u{font-family:var(--mono);font-size:10.5px;font-weight:600;
+   color:var(--muted);margin-left:3px}
+#pmaPage .pma-in .pma-u{color:#6f9e82}
+#pmaPage .pma-out .pma-u{color:#d8a0a0}
+
 #pmaPage .pma-in{color:var(--gd);font-weight:700}
 #pmaPage .pma-out{color:var(--red);font-weight:700}
 #pmaPage .pma-bal{font-weight:700;color:var(--ink)}
@@ -189,7 +196,7 @@
                                     <td><div class="pma-what">Opening Stock</div></td>
                                     <td class="num">—</td>
                                     <td class="num">—</td>
-                                    <td class="num pma-bal">{{ $n($report['opening']) }}</td>
+                                    <td class="num pma-bal">{{ $n($report['opening']) }}<span class="pma-u">packs</span></td>
                                 </tr>
 
                                 @foreach($report['events'] as $event)
@@ -209,15 +216,15 @@
                                         </td>
                                         <td class="num">
                                             @if($event['in'] > 0)
-                                                <span class="pma-in">{{ $n($event['in']) }}</span>
+                                                <span class="pma-in">{{ $n($event['in']) }}<span class="pma-u">packs</span></span>
                                             @else — @endif
                                         </td>
                                         <td class="num">
                                             @if($event['out'] > 0)
-                                                <span class="pma-out">{{ $n($event['out']) }}</span>
+                                                <span class="pma-out">{{ $n($event['out']) }}<span class="pma-u">packs</span></span>
                                             @else — @endif
                                         </td>
-                                        <td class="num pma-bal">{{ $n($event['balance']) }}</td>
+                                        <td class="num pma-bal">{{ $n($event['balance']) }}<span class="pma-u">packs</span></td>
                                     </tr>
                                 @endforeach
 
@@ -231,14 +238,14 @@
 
                                 <tr class="tot">
                                     <td></td><td>Total</td>
-                                    <td class="num">{{ $n($report['total_in']) }}</td>
-                                    <td class="num">{{ $n($report['total_out']) }}</td>
+                                    <td class="num pma-in">{{ $n($report['total_in']) }}<span class="pma-u">packs</span></td>
+                                    <td class="num pma-out">{{ $n($report['total_out']) }}<span class="pma-u">packs</span></td>
                                     <td class="num"></td>
                                 </tr>
                                 <tr class="pma-close">
                                     <td><div class="pma-date">{{ $report['to']->format('d/m/y') }}</div></td>
                                     <td colspan="3"><div class="pma-what">Closing Stock</div></td>
-                                    <td class="num pma-bal">{{ $n($report['closing']) }}</td>
+                                    <td class="num pma-bal">{{ $n($report['closing']) }}<span class="pma-u">packs</span></td>
                                 </tr>
                             </tbody>
                         </table>

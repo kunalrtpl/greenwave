@@ -48,7 +48,12 @@ function spEsc(v){
     return $('<div>').text(v === null || v === undefined ? '' : v).html();
 }
 
-function spDate(v){
+    /* As on the finished-product popup: the unit travels with the figure. */
+    function spUnit(text) {
+        return text + '<span class="sa-u">packs</span>';
+    }
+
+    function spDate(v){
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || '');
 
     if (!m) { return spEsc(v); }
@@ -116,21 +121,21 @@ $(document).on('click', '.SpHistory', function(){
                  +        (notes.length ? '<div class="pn">' + notes.join(' &middot; ') + '</div>' : '')
                  +        tail
                  +    '</td>'
-                 +    '<td class="n pos">' + (r['in'] > 0 ? r['in'] : '<span class="nil">&mdash;</span>') + '</td>'
-                 +    '<td class="n neg">' + (r.out > 0 ? r.out : '<span class="nil">&mdash;</span>') + '</td>'
-                 +    '<td class="n bal">' + r.balance + '</td>'
+                 +    '<td class="n pos">' + (r['in'] > 0 ? spUnit(r['in']) : '<span class="nil">&mdash;</span>') + '</td>'
+                 +    '<td class="n neg">' + (r.out > 0 ? spUnit(r.out) : '<span class="nil">&mdash;</span>') + '</td>'
+                 +    '<td class="n bal">' + spUnit(r.balance) + '</td>'
                  +  '</tr>';
         });
 
         html += '<tr class="tot">'
              +    '<td></td><td>Total</td>'
-             +    '<td class="n">' + totalIn + '</td>'
-             +    '<td class="n">' + totalOut + '</td>'
+             +    '<td class="n">' + spUnit(totalIn) + '</td>'
+             +    '<td class="n">' + spUnit(totalOut) + '</td>'
              +    '<td class="n"></td>'
              +  '</tr>'
              +  '<tr class="sa-close">'
              +    '<td></td><td colspan="3">Closing balance &mdash; in stores</td>'
-             +    '<td class="n">' + res.remaining + '</td>'
+             +    '<td class="n">' + spUnit(res.remaining) + '</td>'
              +  '</tr>'
              +  '</tbody></table>';
 

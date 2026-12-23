@@ -85,6 +85,13 @@ $(document).on('click', '.SaHistory', function(){
             .removeClass('off')
             .attr('href', '/admin/stock-adjustment/history-pdf?batch_ref=' + encodeURIComponent(ref));
 
+    /* The unit, said on the figure itself. A number read off this popup
+       and written down elsewhere should carry what it is measured in,
+       not rely on the reader having seen the column head. */
+    function saUnit(text) {
+        return text + '<span class="sa-u">Kg</span>';
+    }
+
         var totalIn = 0, totalOut = 0;
 
         html += '<div class="sa-wrap"><table class="sa-led">'
@@ -123,9 +130,9 @@ $(document).on('click', '.SaHistory', function(){
                  +        (notes.length ? '<div class="pn">' + notes.join(' &middot; ') + '</div>' : '')
                  +        tail
                  +    '</td>'
-                 +    '<td class="n pos">' + (r['in'] > 0 ? r['in'].toFixed(3) : '<span class="nil">&mdash;</span>') + '</td>'
-                 +    '<td class="n neg">' + (r.out > 0 ? r.out.toFixed(3) : '<span class="nil">&mdash;</span>') + '</td>'
-                 +    '<td class="n bal">' + r.balance.toFixed(3) + '</td>'
+                 +    '<td class="n pos">' + (r['in'] > 0 ? saUnit(r['in'].toFixed(3)) : '<span class="nil">&mdash;</span>') + '</td>'
+                 +    '<td class="n neg">' + (r.out > 0 ? saUnit(r.out.toFixed(3)) : '<span class="nil">&mdash;</span>') + '</td>'
+                 +    '<td class="n bal">' + saUnit(r.balance.toFixed(3)) + '</td>'
                  +  '</tr>';
         });
 
@@ -134,13 +141,13 @@ $(document).on('click', '.SaHistory', function(){
 
         html += '<tr class="tot">'
              +    '<td></td><td>Total</td>'
-             +    '<td class="n">' + totalIn.toFixed(3) + '</td>'
-             +    '<td class="n">' + totalOut.toFixed(3) + '</td>'
+             +    '<td class="n">' + saUnit(totalIn.toFixed(3)) + '</td>'
+             +    '<td class="n">' + saUnit(totalOut.toFixed(3)) + '</td>'
              +    '<td class="n"></td>'
              +  '</tr>'
              +  '<tr class="sa-close">'
              +    '<td></td><td colspan="3">Closing balance &mdash; still in stores</td>'
-             +    '<td class="n">' + res.remaining.toFixed(3) + '</td>'
+             +    '<td class="n">' + saUnit(res.remaining.toFixed(3)) + '</td>'
              +  '</tr>'
              +  '</tbody></table>';
 

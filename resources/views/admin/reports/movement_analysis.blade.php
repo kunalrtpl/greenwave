@@ -58,7 +58,7 @@
    display:flex;align-items:center;gap:10px}
 #maPage .ma-batches .b{font-family:var(--mono);font-weight:600;color:var(--ink);
    flex:1 1 auto;min-width:0}
-#maPage .ma-batches .q{font-family:var(--mono);flex:0 0 68px;text-align:right}
+#maPage .ma-batches .q{font-family:var(--mono);flex:0 0 86px;text-align:right}
 
 /* The way into one batch's own ledger. Kept quiet until the row is under
    the cursor: it is an aid, not part of the figures being read. */
@@ -68,6 +68,13 @@
 #maPage tr:hover .ma-hist{color:var(--muted)}
 #maPage tr:hover .ma-hist:hover{color:var(--g)}
 #maPage .ma-hist.off{cursor:default}
+
+/* The unit, said on every figure rather than only in the column head —
+   a number lifted out of this sheet should carry what it is measured in. */
+#maPage .ma-u{font-family:var(--mono);font-size:10.5px;font-weight:600;
+   color:var(--muted);margin-left:3px}
+#maPage .ma-in .ma-u{color:#6f9e82}
+#maPage .ma-out .ma-u{color:#d8a0a0}
 
 #maPage .ma-in{color:var(--gd);font-weight:700}
 #maPage .ma-out{color:var(--red);font-weight:700}
@@ -220,7 +227,8 @@
     $batchLine = function ($batch, $qty, $sign = '') use ($report) {
         $ref  = isset($report['refs'][(string) $batch]) ? $report['refs'][(string) $batch] : null;
         $out  = '<li><span class="b">' . e($batch) . '</span>';
-        $out .= '<span class="q">' . $sign . e(\App\ProductInventory::qty($qty)) . '</span>';
+        $out .= '<span class="q">' . $sign . e(\App\ProductInventory::qty($qty))
+              . '<span class="ma-u">Kg</span></span>';
 
         if ($ref) {
             $out .= '<a href="javascript:;" class="ma-hist SaHistory" data-ref="' . e($ref) . '"'
@@ -252,7 +260,7 @@
                                     </td>
                                     <td class="num">—</td>
                                     <td class="num">—</td>
-                                    <td class="num ma-bal">{{ \App\ProductInventory::qty($report['opening']['total']) }}</td>
+                                    <td class="num ma-bal">{{ \App\ProductInventory::qty($report['opening']['total']) }}<span class="ma-u">Kg</span></td>
                                 </tr>
 
                                 @foreach($report['events'] as $event)
@@ -282,15 +290,15 @@
                                         </td>
                                         <td class="num">
                                             @if($event['in'] > 0)
-                                                <span class="ma-in">{{ \App\ProductInventory::qty($event['in']) }}</span>
+                                                <span class="ma-in">{{ \App\ProductInventory::qty($event['in']) }}<span class="ma-u">Kg</span></span>
                                             @else — @endif
                                         </td>
                                         <td class="num">
                                             @if($event['out'] > 0)
-                                                <span class="ma-out">{{ \App\ProductInventory::qty($event['out']) }}</span>
+                                                <span class="ma-out">{{ \App\ProductInventory::qty($event['out']) }}<span class="ma-u">Kg</span></span>
                                             @else — @endif
                                         </td>
-                                        <td class="num ma-bal">{{ \App\ProductInventory::qty($event['balance']) }}</td>
+                                        <td class="num ma-bal">{{ \App\ProductInventory::qty($event['balance']) }}<span class="ma-u">Kg</span></td>
                                     </tr>
                                 @endforeach
 
@@ -310,8 +318,8 @@
                                     <td></td>
                                     <td>Total movement in this period</td>
                                     <td></td>
-                                    <td class="num ma-in">{{ \App\ProductInventory::qty($report['total_in']) }}</td>
-                                    <td class="num ma-out">{{ \App\ProductInventory::qty($report['total_out']) }}</td>
+                                    <td class="num ma-in">{{ \App\ProductInventory::qty($report['total_in']) }}<span class="ma-u">Kg</span></td>
+                                    <td class="num ma-out">{{ \App\ProductInventory::qty($report['total_out']) }}<span class="ma-u">Kg</span></td>
                                     <td class="num"></td>
                                 </tr>
 
@@ -333,7 +341,7 @@
                                     </td>
                                     <td class="num">—</td>
                                     <td class="num">—</td>
-                                    <td class="num ma-bal">{{ \App\ProductInventory::qty($report['closing']['total']) }}</td>
+                                    <td class="num ma-bal">{{ \App\ProductInventory::qty($report['closing']['total']) }}<span class="ma-u">Kg</span></td>
                                 </tr>
                             </tbody>
                         </table>

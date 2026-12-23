@@ -124,6 +124,10 @@
    font-family:'JetBrains Mono',Menlo,Consolas,monospace}
 .adj-ledger table.sa-led .n.pos{color:#1f7a44;font-weight:700}
 .adj-ledger table.sa-led .n.neg{color:#d14343;font-weight:700}
+/* The unit, kept quiet so the figure still reads first. */
+.adj-ledger table.sa-led .sa-u{font-size:10px;font-weight:600;color:#9aa8a1;margin-left:3px}
+.adj-ledger table.sa-led .n.pos .sa-u{color:#6f9e82}
+.adj-ledger table.sa-led .n.neg .sa-u{color:#d8a0a0}
 .adj-ledger table.sa-led .n.bal{color:#14241c;font-weight:700;background:#fbfcfb}
 .adj-ledger table.sa-led .nil{color:#c3ccc7}
 

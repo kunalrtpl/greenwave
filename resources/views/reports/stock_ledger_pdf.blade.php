@@ -108,6 +108,9 @@
   .in  { color:#2f6f4b; font-weight:bold; font-size:9.5px; }
   .out { color:#b93636; font-weight:bold; font-size:9.5px; }
   .bal { font-weight:bold; color:#14241c; font-size:9.5px; }
+  .u { font-size:7px; color:#8a9a92; font-weight:normal; }
+  .ui { font-size:7px; color:#6f9e82; font-weight:normal; }
+  .uo { font-size:7px; color:#c08a8a; font-weight:normal; }
   .dash { color:#c8d2cd; }
 
   /* A write-off that was taken back stays on the sheet, struck through:
@@ -244,17 +247,17 @@
               <div class="undone-tag">Undone</div>
             @endif
           </td>
-          <td class="num">@if($row['in'] > 0)<span class="in">{{ $qty($row['in']) }}</span>@else<span class="dash">&mdash;</span>@endif</td>
-          <td class="num">@if($row['out'] > 0)<span class="out">{{ $qty($row['out']) }}</span>@else<span class="dash">&mdash;</span>@endif</td>
-          <td class="num bal">{{ $qty($row['balance']) }}</td>
+          <td class="num">@if($row['in'] > 0)<span class="in">{{ $qty($row['in']) }}</span> <span class="ui">{{ $unit }}</span>@else<span class="dash">&mdash;</span>@endif</td>
+          <td class="num">@if($row['out'] > 0)<span class="out">{{ $qty($row['out']) }}</span> <span class="uo">{{ $unit }}</span>@else<span class="dash">&mdash;</span>@endif</td>
+          <td class="num bal">{{ $qty($row['balance']) }} <span class="u">{{ $unit }}</span></td>
         </tr>
       @endforeach
 
       <tr class="r-tot">
         <td></td>
         <td>Total movement</td>
-        <td class="num"><span class="tot-fig">{{ $qty($sheet['total_in']) }}</span></td>
-        <td class="num"><span class="tot-fig">{{ $qty($sheet['total_out']) }}</span></td>
+        <td class="num"><span class="tot-fig">{{ $qty($sheet['total_in']) }}</span> <span class="u">{{ $unit }}</span></td>
+        <td class="num"><span class="tot-fig">{{ $qty($sheet['total_out']) }}</span> <span class="u">{{ $unit }}</span></td>
         <td class="num">&nbsp;</td>
       </tr>
 
@@ -263,7 +266,7 @@
         <td><span class="bookend">Closing Balance</span> &mdash; still in stores</td>
         <td class="num dash">&mdash;</td>
         <td class="num dash">&mdash;</td>
-        <td class="num bal">{{ $qty($sheet['remaining']) }}</td>
+        <td class="num bal">{{ $qty($sheet['remaining']) }} <span class="u">{{ $unit }}</span></td>
       </tr>
     </tbody>
   </table>

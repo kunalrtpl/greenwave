@@ -8,6 +8,7 @@ use App\User;
 use App\Notification;
 use App\RawMaterialInventory;
 use App\RawMaterialInventoryHistory;
+use App\Services\RawMaterialStockService;
 use App\PackingSizeInventory;
 use App\ProductInventory;
 use App\PackingLabelInventory;
@@ -23,71 +24,131 @@ use PDF;
 class IncomingentryController extends Controller
 {
     //
+    /**
+     | Raw Material (Incoming Entries).
+     |
+     | The register of raw material batches in stores. Rebuilt as a plain
+     | paginated Laravel list, like its finished-product neighbour: the old
+     | screen built every row as a string of HTML inside a DataTables ajax
+     | handler, which is why nothing on it could be styled or tested.
+     |
+     | Lives at /admin/incoming-entries/raw-material. /admin/entry/rm still
+     | redirects here.
+     */
     public function rawMaterialsEntry(Request $Request){
-        Session::put('active','rm-inventory-entry'); 
-        if($Request->ajax()){
-            $conditions = array();
-            $data = $Request->input();
-            $querys = RawMaterialInventory::with('addedby')->join('raw_materials','raw_materials.id','=','raw_material_inventories.raw_material_id')->select('raw_material_inventories.*','raw_materials.name','raw_materials.price as rm_price','raw_materials.coding','raw_materials.shelf_life');
-            if(Auth::user()->type!="admin"){
-            	$querys = $querys->where('raw_material_inventories.added_by',Auth::user()->id);
-            }
-            if(!empty($data['serial_no'])){
-                $querys = $querys->where('raw_material_inventories.serial_no','like','%'.$data['serial_no'].'%');
-            }
-            if(!empty($data['name'])){
-                $querys = $querys->where('raw_materials.coding','like','%'.$data['name'].'%');
-            }
-            if(!empty($data['status'])){
-                $querys = $querys->where('raw_material_inventories.status',$data['status']);
-            }
-            $iDisplayLength = intval($_REQUEST['length']);
-            $iDisplayStart = intval($_REQUEST['start']);
-            $iDisplayLength = $iDisplayLength < 0 ? $iTotalRecords : $iDisplayLength; 
-            $iTotalRecords = $querys->where($conditions)->count();
-            $querys =  $querys->where($conditions)
-                		->skip($iDisplayStart)->take($iDisplayLength)
-                		->OrderBy('raw_material_inventories.id','DESC')
-                		->get();
-            $sEcho = intval($_REQUEST['draw']);
-            $records = array();
-            $records["data"] = array(); 
-            $end = $iDisplayStart + $iDisplayLength;
-            $end = $end > $iTotalRecords ? $iTotalRecords : $end;
-            $i=$iDisplayStart;
-            $querys=json_decode( json_encode($querys), true);
-            foreach($querys as $rawMaterial){ 
-                $num = ++$i;
-                $deletBtn = '';
-                if($rawMaterial['status'] == "Incoming Material"){
-                	$deletBtn = '<br><a title="Delete" class="btn btn-sm red margin-top-10" href="'.url('/admin/delete-rm-entry/'.$rawMaterial['id']).'"> <i class="fa fa-times"></i>
-                        </a>';
-                }
+        Session::put('active','rm-inventory-entry');
 
-                $actionValues = $rawMaterial['status'].$deletBtn;
-                $records["data"][] = array(  
-                	date('d F Y h:i:a',strtotime($rawMaterial['created_at'])),    
-                    $rawMaterial['serial_no'],    
-                    $rawMaterial['name'],
-                    $rawMaterial['stock'],
-                    $rawMaterial['supplier_batch_no'],
-                    $rawMaterial['remarks'],
-                    $rawMaterial['addedby']['name'],
-                    $actionValues
-                );
-            }
-            $records["draw"] = $sEcho;
-            $records["recordsTotal"] = $iTotalRecords;
-            $records["recordsFiltered"] = $iTotalRecords;
-            return response()->json($records);
+        $data = array(
+            'name'     => $Request->input('name'),
+            'batch_no' => $Request->input('batch_no'),
+            'status'   => $Request->input('status'),
+            'show'     => $Request->input('show'),
+        );
+
+        $batches = RawMaterialInventory::with('addedby')
+            ->join('raw_materials','raw_materials.id','=','raw_material_inventories.raw_material_id')
+            ->select(
+                'raw_material_inventories.*',
+                'raw_materials.name',
+                'raw_materials.price as rm_price',
+                'raw_materials.coding',
+                'raw_materials.shelf_life'
+            );
+
+        if(Auth::user()->type != "admin"){
+            $batches = $batches->where('raw_material_inventories.added_by', Auth::user()->id);
         }
-        $title = "Incoming Raw Materials Entries";
-        return View::make('admin.entries.rm')->with(compact('title'));
+
+        if(!empty($data['name'])){
+            $batches = $batches->where(function($query) use ($data){
+                $query->where('raw_materials.name','like','%'.$data['name'].'%')
+                      ->orWhere('raw_materials.coding','like','%'.$data['name'].'%')
+                      ->orWhere('raw_material_inventories.serial_no','like','%'.$data['name'].'%');
+            });
+        }
+
+        if(!empty($data['batch_no'])){
+            $batches = $batches->where(function($query) use ($data){
+                $query->where('raw_material_inventories.supplier_batch_no','like','%'.$data['batch_no'].'%')
+                      ->orWhere('raw_material_inventories.batch_no','like','%'.$data['batch_no'].'%');
+            });
+        }
+
+        if(!empty($data['status'])){
+            $batches = $batches->where('raw_material_inventories.status', $data['status']);
+        }
+
+        // Opens on the batches that still hold something, with the spent
+        // ones one click away — their history is still worth reading.
+        if($data['show'] !== 'all'){
+            $batches = $batches->where('raw_material_inventories.remaining_stock','>',0);
+        }
+
+        /*
+         | Ordered by the date the Received column shows — the day the
+         | material arrived — newest first. incoming_date is routinely
+         | backdated, so ordering by id made the dates on screen jump
+         | about. The id breaks ties.
+         */
+        $batches = $batches
+            ->orderBy('raw_material_inventories.incoming_date','DESC')
+            ->orderBy('raw_material_inventories.id','DESC')
+            ->paginate(25);
+
+        $filtered = !empty($data['name']) || !empty($data['batch_no'])
+                 || !empty($data['status']) || $data['show'] === 'all';
+
+        $statuses = materialStatus();
+        $title    = "Raw Material (Incoming Entries)";
+
+        return View::make('admin.entries.rm')
+            ->with(compact('title','batches','data','filtered','statuses'));
     }
 
+    /**
+     | Delete a raw material entry, and take its stock back out.
+     |
+     | The row used to be deleted on its own, leaving the stock it had
+     | added sitting in raw_materials.current_stock with nothing behind
+     | it. Both now move together, in one transaction, with the service
+     | writing the line that explains the reversal — so the ledger shows
+     | the entry and its deletion rather than silently losing both.
+     */
     public function deleteRmEntry($id){
-    	RawMaterialInventory::where('id',$id)->delete();
-    	return redirect()->back()->with('flash_message_success','Record has been deleted successfully');
+        $batch = RawMaterialInventory::find($id);
+
+        if(!$batch){
+            return redirect()->back()->with('flash_message_error','That entry no longer exists.');
+        }
+
+        // Only while nothing has been drawn from it. Once production or a
+        // write-off has taken material out, deleting the receipt would
+        // leave those withdrawals standing on stock that never arrived.
+        if(round((float) $batch->remaining_stock, 3) !== round((float) $batch->stock, 3)){
+            return redirect()->back()->with(
+                'flash_message_error',
+                'This batch has already been drawn from, so the entry cannot be deleted. '
+                . 'Write the remaining stock off instead.'
+            );
+        }
+
+        try {
+            DB::transaction(function() use ($batch){
+                RawMaterialStockService::debit($batch->raw_material_id, $batch->stock, [
+                    'source'    => RawMaterialStockService::SOURCE_INCOMING,
+                    'batch'     => $batch,
+                    'reference' => $batch,
+                    'reason'    => 'entry deleted',
+                ]);
+
+                RawMaterialInventoryHistory::where('raw_material_inventory_id', $batch->id)->delete();
+                $batch->delete();
+            });
+        } catch (\Exception $e) {
+            return redirect()->back()->with('flash_message_error', $e->getMessage());
+        }
+
+        return redirect()->back()->with('flash_message_success','Entry deleted, and its stock taken back out.');
     }
         
     public function srmProductsEntry(Request $Request){

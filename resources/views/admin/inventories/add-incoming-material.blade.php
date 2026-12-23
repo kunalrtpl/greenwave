@@ -75,7 +75,7 @@
                                                    $offeredTypes = array_keys($materialArr);
                                                ============================================================
                                             --}}
-                                            <?php $offeredTypes = ['RFDM', 'PM']; ?>
+                                            <?php $offeredTypes = ['RFDM', 'PM', 'RM']; ?>
                                             @foreach($materialArr as $mkey => $type)
                                                 @if(in_array($mkey, $offeredTypes, true))
                                                     <option value="{{$mkey}}" {{ $mkey == $defaultType ? 'selected' : '' }}>{{$type}}</option>

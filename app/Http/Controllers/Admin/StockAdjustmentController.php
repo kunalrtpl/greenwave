@@ -7,7 +7,11 @@ use App\ProductInventory;
 use App\Services\BatchAdjustmentService;
 use App\Services\PackingAdjustmentService;
 use App\Services\ProductBatchService;
+use App\Services\RawMaterialAdjustmentService;
+use App\Services\RawMaterialStockService;
 use App\PackingType;
+use App\RawMaterial;
+use App\RawMaterialInventory;
 use Illuminate\Http\Request;
 use Carbon\Carbon;
 use Mpdf\Mpdf;
@@ -403,6 +407,154 @@ class StockAdjustmentController extends Controller
             'status'  => true,
             'message' => $message,
             'url'     => url('/admin/stock-adjustment?tab=packing'),
+        ]);
+    }
+
+    /* ═══════════════════ Raw material ═══════════════════ */
+
+    /**
+     * The raw-material tab.
+     *
+     * Reads like the finished-product one rather than the packing one,
+     * because raw material is held in batches: a consignment arrives with
+     * its own supplier batch number, and a write-off comes off that drum,
+     * not off a pool.
+     */
+    public function rawMaterial(Request $request)
+    {
+        Session::put('active', 'rawMaterialStockAdjustment');
+
+        $data = [
+            'name'     => $request->input('name'),
+            'batch_no' => $request->input('batch_no'),
+            'show'     => $request->input('show'),
+            'tab'      => 'raw-material',
+        ];
+
+        $batches = RawMaterialInventory::with('addedby')
+            ->join('raw_materials', 'raw_materials.id', '=', 'raw_material_inventories.raw_material_id')
+            ->select('raw_material_inventories.*', 'raw_materials.name AS material_name', 'raw_materials.coding');
+
+        if (!empty($data['name'])) {
+            $batches = $batches->where(function ($query) use ($data) {
+                $query->where('raw_materials.name', 'like', '%' . $data['name'] . '%')
+                      ->orWhere('raw_materials.coding', 'like', '%' . $data['name'] . '%');
+            });
+        }
+
+        if (!empty($data['batch_no'])) {
+            $batches = $batches->where(function ($query) use ($data) {
+                $query->where('raw_material_inventories.supplier_batch_no', 'like', '%' . $data['batch_no'] . '%')
+                      ->orWhere('raw_material_inventories.batch_no', 'like', '%' . $data['batch_no'] . '%');
+            });
+        }
+
+        // An empty batch cannot be written down any further, so the screen
+        // opens on the ones that can be — with the rest one click away,
+        // because their history is still worth reading.
+        if ($data['show'] !== 'all') {
+            $batches = $batches->where('raw_material_inventories.remaining_stock', '>', 0);
+        }
+
+        // By the date the Received column shows, not the order the entries
+        // were typed: incoming_date is routinely backdated.
+        $batches = $batches
+            ->orderBy('raw_material_inventories.incoming_date', 'DESC')
+            ->orderBy('raw_material_inventories.id', 'DESC')
+            ->paginate(25);
+
+        $title   = "Raw Material (Stock Adjustment)";
+        $reasons = BatchAdjustmentService::reasons();
+
+        return view('admin.inventories.stock-adjustment-raw-material')
+            ->with(compact('title', 'batches', 'data', 'reasons'));
+    }
+
+    /** Take a qty off one raw material batch. */
+    public function storeRawMaterial(Request $request)
+    {
+        try {
+            app(RawMaterialAdjustmentService::class)
+                ->reduce($request->input('batch_id'), $request->all());
+        } catch (ValidationException $e) {
+            return Redirect::back()->with('flash_message_error', $this->firstError($e));
+        }
+
+        $batch    = RawMaterialInventory::find($request->input('batch_id'));
+        $material = $batch ? RawMaterial::find($batch->raw_material_id) : null;
+
+        return Redirect::back()->with(
+            'flash_message_success',
+            RawMaterialStockService::qty($request->input('qty')) . ' Kg of '
+                . ($material ? $material->name : 'raw material') . ' written off. '
+                . ($batch ? RawMaterialStockService::qty($batch->remaining_stock) . ' Kg left in this batch.' : '')
+        );
+    }
+
+    /** Everything that has moved for one raw material batch. */
+    public function rawMaterialHistory(Request $request)
+    {
+        $batch = RawMaterialInventory::find($request->input('batch_id'));
+
+        if (!$batch) {
+            return response()->json(['status' => false, 'message' => 'That batch no longer exists.'], 404);
+        }
+
+        $material = RawMaterial::find($batch->raw_material_id);
+
+        return response()->json([
+            'status'    => true,
+            'name'      => $material ? $material->name : 'Raw Material',
+            'batch_no'  => $batch->supplier_batch_no ?: $batch->batch_no,
+            'remaining' => RawMaterialStockService::qty($batch->remaining_stock),
+            'rows'      => app(RawMaterialAdjustmentService::class)->history($batch),
+        ]);
+    }
+
+    /** The same, printed. */
+    public function rawMaterialHistoryPdf(Request $request)
+    {
+        $batch = RawMaterialInventory::find($request->input('batch_id'));
+
+        if (!$batch) {
+            return Redirect::to('admin/stock-adjustment/raw-material')
+                ->with('flash_message_error', 'That batch no longer exists.');
+        }
+
+        $material = RawMaterial::find($batch->raw_material_id);
+        $batchNo  = $batch->supplier_batch_no ?: $batch->batch_no;
+
+        return $this->ledgerPdf([
+            'kind'      => 'Raw Material Ledger',
+            'title'     => $material ? $material->name : 'Raw Material',
+            'subtitle'  => 'Batch ' . $batchNo . ' · Received into stores',
+            'unit'      => 'Kg',
+            'decimals'  => 3,
+            'remaining' => (float) $batch->remaining_stock,
+            'rows'      => app(RawMaterialAdjustmentService::class)->history($batch),
+            'file'      => 'raw-material-ledger-' . str_slug($batchNo),
+        ]);
+    }
+
+    /** Take a raw material write-off back. */
+    public function undoRawMaterial(Request $request)
+    {
+        try {
+            $result = app(RawMaterialAdjustmentService::class)->undo($request->input('ledger_id'));
+        } catch (ValidationException $e) {
+            return response()->json(['status' => false, 'message' => $this->firstError($e)], 422);
+        }
+
+        $message = RawMaterialStockService::qty($result['qty']) . ' Kg of ' . $result['name']
+            . ($result['batch'] ? ' (Batch ' . $result['batch'] . ')' : '')
+            . ' has gone back into stores.';
+
+        Session::flash('flash_message_success', $message);
+
+        return response()->json([
+            'status'  => true,
+            'message' => $message,
+            'url'     => url('/admin/stock-adjustment/raw-material'),
         ]);
     }
 

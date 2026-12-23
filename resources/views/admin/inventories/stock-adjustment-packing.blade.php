@@ -36,6 +36,9 @@
                 <a class="on" href="{{url('admin/stock-adjustment/packing-material')}}">
                     <i class="fa fa-archive"></i> Packing Material
                 </a>
+                <a href="{{url('admin/stock-adjustment/raw-material')}}">
+                    <i class="fa fa-flask"></i> Raw Material
+                </a>
             </div>
 
             @if(Session::has('flash_message_error'))

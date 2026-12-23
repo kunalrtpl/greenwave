@@ -4,6 +4,7 @@ namespace App;
 
 use Illuminate\Database\Eloquent\Model;
 use App\RawMaterialInventoryHistory;
+use App\Services\RawMaterialStockService;
 use Auth;
 class RawMaterialInventory extends Model
 {
@@ -71,6 +72,22 @@ class RawMaterialInventory extends Model
 		$historyData['status'] = 'Incoming Material';
 		$historyData['remarks'] = $data['remarks'];
 		RawMaterialInventoryHistory::createHistory($historyData);
+
+		/*
+		 | The stock figure, and the line that explains it.
+		 |
+		 | current_stock used to be moved by whatever happened to touch it,
+		 | with nothing written down beside it. It now moves only through
+		 | the service, which writes a ledger line naming this batch — so
+		 | Current Stock, Movement Analysis and the batch history all read
+		 | from one record rather than three guesses.
+		 */
+		RawMaterialStockService::credit($createRmInv->raw_material_id, $createRmInv->stock, [
+			'source'    => RawMaterialStockService::SOURCE_INCOMING,
+			'batch'     => $createRmInv,
+			'reference' => $createRmInv,
+		]);
+
 		return $rminvid;
     }
 

@@ -60,12 +60,16 @@ class InventoryController extends Controller
                 	if($data['type'] =="RM"){
                 		DB::beginTransaction();
                 		$rminvid = RawMaterialInventory::createRMInventory($data);
+                		$this->uploadReports(RawMaterialInventory::find($rminvid), $request);
                 		DB::commit();
                 		$message = "Incoming Raw Material request has been added successfully";
                         $rmdetails = RawMaterialInventory::find($rminvid);
                         $rmdetails = json_decode(json_encode($rmdetails),true);
                         $this->sendPushAlertNotification('rm','Incoming Material',$rmdetails);
-                		$redirectTo = url('/admin/inventory/rm');
+                		// To the entries register, as every other type does —
+                		// /admin/inventory/rm is the older screen and the desk
+                		// wants to see the batch it just made in the list.
+                		$redirectTo = url('/admin/incoming-entries/raw-material');
                         Session::flash('flash_message_success',$message);
                     	return response()->json(['status'=>true,'message'=>'ok','url'=>$redirectTo]);
                 	}elseif($data['type'] =="PM"){
@@ -280,8 +284,25 @@ class InventoryController extends Controller
      * public/ under a web server but the project root under artisan and in
      * tests, so the file lands outside the docroot and its link 404s.
      */
-    public function uploadReports($ospinvid,$request){
-        $createOSPinv = ProductInventory::find($ospinvid);
+    /**
+     | COA and internal QC report, onto whichever batch was just made.
+     |
+     | Finished product and raw material both carry the pair and both store
+     | it the same way, so the row is passed in rather than looked up here.
+     | Callers that still have only an id get the old behaviour.
+     |
+     | @param  int|\Illuminate\Database\Eloquent\Model $batch
+     | @param  \Illuminate\Http\Request $request
+     */
+    public function uploadReports($batch,$request){
+        $createOSPinv = $batch instanceof \Illuminate\Database\Eloquent\Model
+            ? $batch
+            : ProductInventory::find($batch);
+
+        if(!$createOSPinv){
+            return;
+        }
+
         if($request->hasFile('coa')){
             if (Input::file('coa')->isValid()) {
                 $file = Input::file('coa');

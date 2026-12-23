@@ -35,7 +35,14 @@
     <div class="form-group">
         <label class="col-md-3 control-label">Batch No. <span class="asteric">*</span></label>
         <div class="col-md-4">
-            <input  type="text" placeholder="Batch No." name="supplier_batch_no" style="color:gray" class="form-control" required />
+            {{-- Raw material batch numbers are unique, unlike a finished
+                 product's: a drum of material comes from one consignment and
+                 the supplier's number is how it is traced back. The live
+                 check below warns as it is typed; the server refuses a
+                 repeat outright. --}}
+            <input  type="text" placeholder="Batch No." name="supplier_batch_no" style="color:gray"
+                    class="form-control" autocomplete="off" required />
+            <div class="batch-no-warning" id="BatchNoWarning" style="display:none;"></div>
             <h4 class="text-center text-danger pt-3" style="display: none;" id="Inventory-supplier_batch_no"></h4>
         </div>
     </div>
@@ -137,41 +144,7 @@
             <h4 class="text-center text-danger pt-3" style="display: none;" id="Inventory-supplier_batch_no"></h4>
         </div>
     </div>
-    {{--
-       COA and the internal QC report. Both optional: material is often
-       received before its paperwork catches up, and holding the entry back
-       for a document would leave the stock uncounted. They are attachments
-       on the batch, so the drop targets say what they take and show what was
-       picked rather than leaving a bare "No file chosen".
-    --}}
-    @if($data['type'] == "RFDM")
-        <div class="form-group inv-docs-row">
-            <label class="col-md-3 control-label">Documents</label>
-            <div class="col-md-9">
-                <div class="inv-docs">
-                    @foreach([
-                        ['coa', 'COA', 'Certificate of Analysis from the supplier'],
-                        ['qc_report', 'Internal QC Report', 'Our own lab report for this batch'],
-                    ] as $doc)
-                        <?php list($field, $label, $hint) = $doc; ?>
-                        <label class="inv-doc" for="inv-{{$field}}">
-                            <input type="file" id="inv-{{$field}}" name="{{$field}}"
-                                   accept=".pdf,.jpg,.jpeg,.png"
-                                   class="inv-doc-input" data-label="{{$label}}">
-                            <span class="ic"><i class="fa fa-paperclip"></i></span>
-                            <span class="tx">
-                                <b>{{$label}} <em>optional</em></b>
-                                <small class="d">{{$hint}}</small>
-                                <small class="f">PDF, JPG or PNG &middot; up to 10 MB</small>
-                            </span>
-                            <a href="javascript:;" class="rm" title="Remove this file"><i class="fa fa-times"></i></a>
-                        </label>
-                        <h4 class="text-center text-danger pt-3" style="display: none;" id="Inventory-{{$field}}"></h4>
-                    @endforeach
-                </div>
-            </div>
-        </div>
-    @endif
+    {{-- Documents are asked for below, once, for every type that takes them. --}}
     @if($data['type'] == "RFDM")
         {{-- Where this batch may be used. Both ticked by default, so the
              ordinary entry behaves as it always has; untick one to hold the
@@ -302,4 +275,46 @@
         </div>
     @endif
 
+@endif
+
+{{--
+   COA and the internal QC report.
+
+   Both optional: material is often received before its paperwork catches
+   up, and holding the entry back for a document would leave the stock
+   uncounted. They are attachments on the batch, so the drop targets say
+   what they take and show what was picked rather than leaving a bare
+   "No file chosen".
+
+   Asked of finished product and of raw material — both arrive against a
+   supplier's certificate. Packing and labels do not, so they are not
+   offered it.
+--}}
+@if(in_array($data['type'], ['RFDM', 'RM'], true))
+    <div class="form-group inv-docs-row">
+        <label class="col-md-3 control-label">Documents</label>
+        <div class="col-md-9">
+            <div class="inv-docs">
+                @foreach([
+                    ['coa', 'COA', 'Certificate of Analysis from the supplier'],
+                    ['qc_report', 'Internal QC Report', 'Our own lab report for this batch'],
+                ] as $doc)
+                    <?php list($field, $label, $hint) = $doc; ?>
+                    <label class="inv-doc" for="inv-{{$field}}">
+                        <input type="file" id="inv-{{$field}}" name="{{$field}}"
+                               accept=".pdf,.jpg,.jpeg,.png"
+                               class="inv-doc-input" data-label="{{$label}}">
+                        <span class="ic"><i class="fa fa-paperclip"></i></span>
+                        <span class="tx">
+                            <b>{{$label}} <em>optional</em></b>
+                            <small class="d">{{$hint}}</small>
+                            <small class="f">PDF, JPG or PNG &middot; up to 10 MB</small>
+                        </span>
+                        <a href="javascript:;" class="rm" title="Remove this file"><i class="fa fa-times"></i></a>
+                    </label>
+                    <h4 class="text-center text-danger pt-3" style="display: none;" id="Inventory-{{$field}}"></h4>
+                @endforeach
+            </div>
+        </div>
+    </div>
 @endif

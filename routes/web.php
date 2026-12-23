@@ -410,7 +410,14 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		Route::match(['get', 'post'], '/batch-packing-labels/{id}', 'BatchSheetController@bactchpackingLabels');
 
 		//Incoming Entry Controller
-		Route::match(['get', 'post'], '/entry/rm', 'IncomingentryController@rawMaterialsEntry');
+		/*
+		 | Raw material entries. Named like its neighbours — finished
+		 | products and packing material already read
+		 | /incoming-entries/<what>, and "entry/rm" was the odd one out.
+		 | /admin/entry/rm still redirects here, below, for anything
+		 | already bookmarked.
+		 */
+		Route::match(['get', 'post'], '/incoming-entries/raw-material', 'IncomingentryController@rawMaterialsEntry');
 		Route::match(['get', 'post'], 'delete-rm-entry/{id}', 'IncomingentryController@deleteRmEntry');
 		Route::match(['get', 'post'], '/entry/srm', 'IncomingentryController@srmProductsEntry');
 		Route::match(['get', 'post'], '/incoming-entries/finished-products', 'IncomingentryController@rfdmProductsEntry');
@@ -436,6 +443,16 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		Route::get('/stock-adjustment/packing-history', 'StockAdjustmentController@packingHistory');
 		Route::get('/stock-adjustment/packing-history-pdf', 'StockAdjustmentController@packingHistoryPdf');
 		Route::post('/stock-adjustment/packing-undo', 'StockAdjustmentController@undoPacking');
+		/*
+		 | The raw-material tab of the same screen. Raw material is held in
+		 | batches, so this one lists batches like the finished-product tab
+		 | rather than a pool like packing.
+		 */
+		Route::get('/stock-adjustment/raw-material', 'StockAdjustmentController@rawMaterial');
+		Route::post('/stock-adjustment/raw-material', 'StockAdjustmentController@storeRawMaterial');
+		Route::get('/stock-adjustment/raw-material-history', 'StockAdjustmentController@rawMaterialHistory');
+		Route::get('/stock-adjustment/raw-material-history-pdf', 'StockAdjustmentController@rawMaterialHistoryPdf');
+		Route::post('/stock-adjustment/raw-material-undo', 'StockAdjustmentController@undoRawMaterial');
 		// Flip one Allowed For flag on an RFD batch, from the entry list.
 		Route::post('/inventory/batch-usage', 'IncomingentryController@updateBatchUsage');
 		// Attach or replace a batch's COA / internal QC report, from the list.
@@ -563,10 +580,15 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		Route::get('/current-stock/packing-material', 'PackingCurrentStockController@index');
 		Route::get('/current-stock/packing-material/pdf', 'PackingCurrentStockController@downloadPdf');
 
+		Route::get('/current-stock/raw-material', 'RawMaterialCurrentStockController@index');
+		Route::get('/current-stock/raw-material/pdf', 'RawMaterialCurrentStockController@downloadPdf');
+
 		Route::get('/movement-analysis/finished-products', 'MovementAnalysisController@index');
 		Route::get('/movement-analysis/finished-products/pdf', 'MovementAnalysisController@downloadPdf');
 		Route::get('/movement-analysis/packing-material', 'PackingMovementAnalysisController@index');
 		Route::get('/movement-analysis/packing-material/pdf', 'PackingMovementAnalysisController@downloadPdf');
+		Route::get('/movement-analysis/raw-material', 'RawMaterialMovementAnalysisController@index');
+		Route::get('/movement-analysis/raw-material/pdf', 'RawMaterialMovementAnalysisController@downloadPdf');
 
 		/*
 		 | The addresses these pages used to answer on.
@@ -576,6 +598,7 @@ Route::prefix('/admin')->namespace('Admin')->group(function(){
 		 | on a 404 is a worse way to find that out than a redirect.
 		 */
 		Route::redirect('/entry/rfdm', '/admin/incoming-entries/finished-products');
+		Route::redirect('/entry/rm', '/admin/incoming-entries/raw-material');
 		Route::redirect('/inventory/pm', '/admin/incoming-entries/packing-material');
 		Route::redirect('/product-current-stock', '/admin/current-stock/finished-products');
 		Route::redirect('/product-current-stock/pdf', '/admin/current-stock/finished-products/pdf');

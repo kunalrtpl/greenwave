@@ -85,6 +85,9 @@
   .in  { color:#2f6f4b; font-weight:bold; font-size:9.5px; }
   .out { color:#b93636; font-weight:bold; font-size:9.5px; }
   .bal { font-weight:bold; color:#14241c; font-size:9.5px; }
+  .u { font-size:7px; color:#8a9a92; font-weight:normal; }
+  .ui { font-size:7px; color:#6f9e82; font-weight:normal; }
+  .uo { font-size:7px; color:#c08a8a; font-weight:normal; }
   .dash { color:#c8d2cd; }
 
   tr.r-open td  { background:#eef6f1; border-color:#9ecdb2; font-weight:bold; }
@@ -176,9 +179,9 @@
     <tr>
       <th width="12%">Date</th>
       <th width="46%">Particulars</th>
-      <th width="13%" class="num">In</th>
-      <th width="13%" class="num">Out</th>
-      <th width="16%" class="num">Balance</th>
+      <th width="13%" class="num">In (Packs)</th>
+      <th width="13%" class="num">Out (Packs)</th>
+      <th width="16%" class="num">Balance (Packs)</th>
     </tr>
   </thead>
   <tbody>
@@ -187,7 +190,7 @@
       <td><span class="bookend">Opening Stock</span></td>
       <td class="num dash">&mdash;</td>
       <td class="num dash">&mdash;</td>
-      <td class="num bal">{{ $n($report['opening']) }}</td>
+      <td class="num bal">{{ $n($report['opening']) }} <span class="u">packs</span></td>
     </tr>
 
     @forelse($report['events'] as $i => $event)
@@ -199,9 +202,9 @@
           @if($event['note'])<div class="ev-n">{{ $event['note'] }}</div>@endif
           @if($event['by'])<div class="ev-by">by {{ $event['by'] }}</div>@endif
         </td>
-        <td class="num">@if($event['in'] > 0)<span class="in">{{ $n($event['in']) }}</span>@else<span class="dash">&mdash;</span>@endif</td>
-        <td class="num">@if($event['out'] > 0)<span class="out">{{ $n($event['out']) }}</span>@else<span class="dash">&mdash;</span>@endif</td>
-        <td class="num bal">{{ $n($event['balance']) }}</td>
+        <td class="num">@if($event['in'] > 0)<span class="in">{{ $n($event['in']) }}</span> <span class="ui">packs</span>@else<span class="dash">&mdash;</span>@endif</td>
+        <td class="num">@if($event['out'] > 0)<span class="out">{{ $n($event['out']) }}</span> <span class="uo">packs</span>@else<span class="dash">&mdash;</span>@endif</td>
+        <td class="num bal">{{ $n($event['balance']) }} <span class="u">packs</span></td>
       </tr>
     @empty
       <tr><td colspan="5" class="quiet">Nothing moved between these dates.</td></tr>
@@ -210,15 +213,15 @@
     <tr class="r-tot">
       <td></td>
       <td>Total movement</td>
-      <td class="num"><span class="tot-fig">{{ $n($report['total_in']) }}</span></td>
-      <td class="num"><span class="tot-fig">{{ $n($report['total_out']) }}</span></td>
+      <td class="num"><span class="tot-fig">{{ $n($report['total_in']) }}</span> <span class="u">packs</span></td>
+      <td class="num"><span class="tot-fig">{{ $n($report['total_out']) }}</span> <span class="u">packs</span></td>
       <td class="num">&nbsp;</td>
     </tr>
 
     <tr class="r-close">
       <td><span class="d-day">{{ $report['to']->format('d M Y') }}</span></td>
       <td colspan="3"><span class="bookend">Closing Stock</span></td>
-      <td class="num bal">{{ $n($report['closing']) }}</td>
+      <td class="num bal">{{ $n($report['closing']) }} <span class="u">packs</span></td>
     </tr>
   </tbody>
 </table>
